@@ -2,7 +2,7 @@
 :root {
   color-scheme: light dark;
   --f-bg: #f3ead7; --f-fg: #26201a; --f-muted: #6a5d4d; --f-line: #26201a; --f-card: #fffaf0;
-  --f-green: #2f5d3a; --f-green-fg: #f3ead7; --f-leaf: #b9d3a0; --f-clay: #d9643a; --f-mustard: #f0b93a;
+  --f-green: #2f5d3a; --f-green-fg: #f3ead7; --f-leaf: #b9d3a0; --f-clay: #b4421d; --f-mustard: #f0b93a;
   --f-pink: #f1b8a6; --f-ink: #26201a; --f-accent: #2f5d3a; --f-accent-fg: #f3ead7; --f-bad: #b3261e;
   --f-shadow: 4px 4px 0 var(--f-ink);
   --f-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
@@ -11,7 +11,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --f-bg: #1a2018; --f-fg: #f1e8d4; --f-muted: #b0a58f; --f-line: #f1e8d4; --f-card: #242c21;
-    --f-green: #8fc48f; --f-green-fg: #14200f; --f-leaf: #3d5a3a; --f-clay: #e5784e; --f-mustard: #e9b43c;
+    --f-green: #8fc48f; --f-green-fg: #14200f; --f-leaf: #3d5a3a; --f-clay: #b84a24; --f-mustard: #e9b43c;
     --f-pink: #5a3a30; --f-ink: #0e120d; --f-accent: #e9b43c; --f-accent-fg: #1a2018; --f-bad: #ff8a80;
     --f-shadow: 4px 4px 0 #0b0e0a;
   }
