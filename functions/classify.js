@@ -111,6 +111,9 @@ export default route({
           [],
         ))[0].n;
     ctx.log.info("classify", { dry, applied, rejected, llmMs, costUsd: out.costUsd });
-    return json({ ok: true, dry, applied, rejected, remainingGroups: remaining, llm_ms: llmMs, total_ms: Date.now() - t0, costUsd: out.costUsd, results });
+    return json({
+      ok: true, dry, applied, rejected, remainingGroups: remaining, llm_ms: llmMs, total_ms: Date.now() - t0,
+      costUsd: out.costUsd, results, ...(dry || rejected ? { rawText: String(out.text || "").slice(0, 1200) } : {}),
+    });
   },
 });
