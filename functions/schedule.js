@@ -1,13 +1,13 @@
 /* {
   "function-description": {
     "title": "Start or stop the tick schedule",
-    "description": "GET ?do=start books the recurring tick (every 15 minutes, the plan's minimum); ?do=stop cancels it; ?do=status shows the latest tick log lines.",
+    "description": "GET ?do=start books the recurring tick (every 15 minutes, the plan's minimum); ?do=stop cancels it; ?do=now runs one tick in ~20 s; ?do=status shows the latest tick log lines.",
     "public": true,
     "exported": false
   }
 } */
 
-import { route, json, scheduleRecurring, cancelRecurringSchedules } from "../system/serverless";
+import { route, json, scheduleRecurring, scheduleTask, cancelRecurringSchedules } from "../system/serverless";
 
 const HANDLE = { requestingObjectId: "ingest-tick", requestType: "tick" };
 
@@ -25,6 +25,18 @@ export default route({
           requestFunctionParams: {},
         });
         return json({ started: true, schedule: rec });
+      }
+      if (what === "now") {
+        // One-off tick in ~20 s, for testing or an on-demand run; the recurring schedule is unaffected.
+        const t = await scheduleTask(ctx, {
+          title: "NYC events tick (on demand)",
+          runOn: new Date(Date.now() + 20 * 1000),
+          requestingObjectId: "ingest-tick-now-" + Date.now(),
+          requestType: "tick-now",
+          requestFunction: "tick",
+          requestFunctionParams: {},
+        });
+        return json({ booked: t.runOn });
       }
       if (what === "stop") {
         return json({ stopped: true, cancelled: await cancelRecurringSchedules(ctx, HANDLE) });
