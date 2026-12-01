@@ -1,5 +1,5 @@
 {
-  "version": "7",
+  "version": "8",
   "tables": [
     {
       "name": "nycev_sources",
@@ -390,6 +390,10 @@
         {
           "name": "finished_at",
           "type": "timestamptz"
+        },
+        {
+          "name": "payload",
+          "type": "text"
         }
       ],
       "indexes": [
@@ -415,6 +419,37 @@
         {
           "name": "note",
           "type": "text not null"
+        }
+      ]
+    },
+    {
+      "name": "nycev_chunks_seen",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid primary key default uuidv7()"
+        },
+        {
+          "name": "source_id",
+          "type": "uuid not null",
+          "references": "nycev_sources"
+        },
+        {
+          "name": "chunk_hash",
+          "type": "text not null"
+        },
+        {
+          "name": "seen_at",
+          "type": "timestamptz not null"
+        }
+      ],
+      "indexes": [
+        {
+          "columns": [
+            "source_id",
+            "chunk_hash"
+          ],
+          "unique": true
         }
       ]
     }

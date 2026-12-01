@@ -10,6 +10,7 @@
 import { route, json } from "../system/serverless";
 import { runIngest } from "./lib/ingest-run.js";
 import { runClassify } from "./lib/classify-run.js";
+import { runExtractPlan, runExtractChunkJob } from "./lib/extract-run.js";
 import { enqueue, reap, dispatch, claim, succeed, fail } from "./lib/queue.js";
 
 const START_NEW_JOB_BEFORE_MS = 3000; // classify takes ~3-4 s; keep the whole tick well under the 10 s budget
@@ -26,7 +27,12 @@ async function runJob(ctx, job) {
     const res = await runClassify(ctx, {});
     return { ok: res.ok !== false && !res.crashed, summary: JSON.stringify({ ...res, results: undefined, rawText: undefined }).slice(0, 600), res };
   }
-  throw new Error(`unknown job kind '${job.kind}'`);
+  if (job.kind === "extract-plan" || job.kind === "extract-chunk") {
+    const res = job.kind === "extract-plan" ? await runExtractPlan(ctx, job) : await runExtractChunkJob(ctx, job);
+    return { ok: res.ok !== false, summary: JSON.stringify(res).slice(0, 600), res };
+  }
+  // An unknown kind can never succeed, so fail it for good instead of retrying.
+  return { ok: false, permanent: true, summary: `unknown job kind '${job.kind}'`, res: {} };
 }
 
 export default route({
@@ -46,12 +52,12 @@ export default route({
           const out = await runJob(ctx, job);
           if (out.ok) {
             await succeed(ctx, job, new Date(), out.summary);
-            if (job.kind === "ingest" || (job.kind === "classify" && Number(out.res.remainingGroups) > 0)) {
+            if (job.kind === "ingest" || job.kind === "extract-chunk" || (job.kind === "classify" && Number(out.res.remainingGroups) > 0)) {
               await enqueue(ctx, "classify", null, new Date());
             }
             log.push(`${job.kind}#${job.attempts} ok`);
           } else {
-            const dead = await fail(ctx, job, new Date(), out.summary);
+            const dead = await fail(ctx, job, new Date(), out.summary, out.permanent);
             log.push(`${job.kind}#${job.attempts} ${dead ? "FAILED" : "retry"}`);
           }
         } catch (e) {

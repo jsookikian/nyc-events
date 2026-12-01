@@ -10,15 +10,11 @@ import SOURCE_CONFIG from "./sources.js";
 // Bump when extraction/normalization rules change so unchanged pages are reprocessed.
 const EXTRACTOR_VERSION = "v3";
 import { boroughFor, LOW_CONFIDENCE } from "./geo.js";
+import { COLS, writeEvents } from "./write-events.js";
 
 const UA = "nyc-events-personal-aggregator/0.1 (personal project; link-back only)";
 const HORIZON_DAYS = 90;
-const CHUNK = 10;
-const COLS = [
-  "source_id", "source_event_key", "starts_at", "local_date", "local_time", "all_day", "title", "summary",
-  "venue_name", "address", "borough", "borough_confidence", "price_tier", "price_min", "price_max",
-  "url", "link_host", "link_external", "status", "extraction_method", "content_hash", "fetched_at", "series_key",
-];
+
 
 function eventKey(e) {
   return String(e.url || e["@id"] || e.name).slice(0, 500);
@@ -127,79 +123,7 @@ export async function runIngest(ctx, { slug, dry = false, force = false }) {
       return json({ ok: true, dry: true, parsed: raw.length, wouldWrite: rows.length, skippedBadDate, skippedPast, skippedFar, sample: rows.slice(0, 3) });
     }
 
-    // 5. upsert. Human-reviewed rows are never overwritten by a re-scrape.
-    const update = COLS.filter((c) => !["source_id", "source_event_key", "starts_at"].includes(c))
-      .map((c) => `${c} = excluded.${c}`).join(", ");
-    let written = 0;
-    const idRows = [];
-    for (let i = 0; i < rows.length; i += CHUNK) {
-      const chunk = rows.slice(i, i + CHUNK);
-      const values = chunk
-        .map((_, r) => "(" + COLS.map((_, c) => `$${r * COLS.length + c + 1}`).join(",") + ")")
-        .join(",");
-      const back = await ctx.db.query(
-        `INSERT INTO nycev_events (${COLS.join(",")}) VALUES ${values}
-         ON CONFLICT (source_id, source_event_key, starts_at) DO UPDATE SET ${update}, missing_since = NULL
-         WHERE nycev_events.reviewed = false
-         RETURNING id, source_event_key, starts_at, class_version`,
-        chunk.flat(),
-      );
-      idRows.push(...back);
-      written += chunk.length;
-    }
-    // Reviewed rows are not overwritten above, but they still count as seen this run.
-    if (rows.length) {
-      await ctx.db.query(
-        `UPDATE nycev_events SET fetched_at = $2, missing_since = NULL WHERE source_id = $1 AND reviewed = true
-           AND source_event_key IN (${rows.map((_, i) => `$${i + 3}`).join(",")})`,
-        [src.id, runStart, ...rows.map((r) => r[1])],
-      );
-    }
-
-    // 6. categories (join table), idempotent; only rows the upsert actually wrote (never reviewed rows)
-    // Rule-based categories are only a first pass: events the LLM classifier has already handled
-    // (class_version set) keep their categories untouched.
-    const ruleRows = idRows.filter((r) => !r.class_version);
-    const joins = [];
-    for (const r of ruleRows) {
-      const k = r.source_event_key + "|" + new Date(r.starts_at).toISOString();
-      for (const slugC of cats.get(k) || []) joins.push([r.id, slugC]);
-    }
-    // Replace (not append to) the categories of every rule-classified event, so a fixed rule drops stale tags.
-    for (let i = 0; i < ruleRows.length; i += 40) {
-      const ids = ruleRows.slice(i, i + 40).map((r) => r.id);
-      await ctx.db.query(
-        `DELETE FROM nycev_event_categories WHERE event_id IN (${ids.map((_, k) => `$${k + 1}`).join(",")})`,
-        ids,
-      );
-    }
-    for (let i = 0; i < joins.length; i += 40) {
-      const chunk = joins.slice(i, i + 40);
-      await ctx.db.query(
-        `INSERT INTO nycev_event_categories (event_id, category_slug) VALUES ${chunk.map((_, r) => `($${r * 2 + 1},$${r * 2 + 2})`).join(",")}
-         ON CONFLICT (event_id, category_slug) DO NOTHING`,
-        chunk.flat(),
-      );
-    }
-
-    // 6b. series: one row per (source, normalized title); events link to it. Grouping is a UI concern,
-    // the data stays one row per occurrence so date-range filters remain exact.
-    const seriesTitles = new Map();
-    for (const r of rows) seriesTitles.set(r[COLS.indexOf("series_key")], r[COLS.indexOf("title")]);
-    const seriesList = [...seriesTitles.entries()];
-    for (let i = 0; i < seriesList.length; i += 40) {
-      const chunk = seriesList.slice(i, i + 40);
-      await ctx.db.query(
-        `INSERT INTO nycev_series (source_id, series_key, title) VALUES ${chunk.map((_, r) => `($1,$${r * 2 + 2},$${r * 2 + 3})`).join(",")}
-         ON CONFLICT (source_id, series_key) DO NOTHING`,
-        [src.id, ...chunk.flat()],
-      );
-    }
-    await ctx.db.query(
-      `UPDATE nycev_events SET series_id = (SELECT s.id FROM nycev_series s WHERE s.source_id = nycev_events.source_id AND s.series_key = nycev_events.series_key)
-       WHERE source_id = $1 AND series_key IS NOT NULL AND series_id IS NULL`,
-      [src.id],
-    );
+    const { written } = await writeEvents(ctx, src, rows, cats, runStart);
 
     // 7. mark upcoming events this source no longer lists (hidden after consecutive misses; never deleted)
     const missing = await ctx.db.query(

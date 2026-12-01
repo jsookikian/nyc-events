@@ -38,8 +38,9 @@ export function htmlToText(html, baseUrl) {
 }
 
 // RSS/Atom -> text, one block per item, newest first as served.
-export function feedToText(xml, baseUrl) {
-  const items = [...xml.matchAll(/<(item|entry)\b[\s\S]*?<\/\1>/gi)].map((m) => m[0]);
+export function feedToText(xml, baseUrl, maxItems = 0) {
+  let items = [...xml.matchAll(/<(item|entry)\b[\s\S]*?<\/\1>/gi)].map((m) => m[0]);
+  if (maxItems > 0) items = items.slice(0, maxItems); // feeds list newest first
   const pick = (s, tag) => {
     const m = s.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, "i"));
     return m ? m[1].replace(/^<!\[CDATA\[|\]\]>$/g, "").trim() : "";
@@ -60,11 +61,12 @@ export async function fetchSourceText(src) {
   if (!res.ok) throw new Error(`fetch ${res.status}`);
   const body = await res.text();
   const isFeed = src.extractor === "rss-llm" || /^\s*<\?xml|^\s*<rss|^\s*<feed/i.test(body.slice(0, 200));
-  return { text: isFeed ? feedToText(body, src.url) : htmlToText(body, src.url), bytes: body.length, isFeed };
+  return { text: isFeed ? feedToText(body, src.url, src.max_items || 0) : htmlToText(body, src.url), bytes: body.length, isFeed };
 }
 
-// Split on line boundaries so an event is rarely cut in half.
-export function chunkText(text, size = CHUNK_CHARS) {
+// Split on line boundaries so an event is rarely cut in half. Feed text is chunked per post, so a new post
+// at the top never shifts the boundaries (and therefore the content hashes) of older posts.
+function chunkLines(text, size) {
   const chunks = [];
   let cur = "";
   for (const line of text.split("\n")) {
@@ -76,6 +78,11 @@ export function chunkText(text, size = CHUNK_CHARS) {
   }
   if (cur) chunks.push(cur);
   return chunks;
+}
+
+export function chunkText(text, size = CHUNK_CHARS) {
+  if (!text.includes("=== POST:")) return chunkLines(text, size);
+  return text.split(/^(?==== POST:)/m).filter((p) => p.trim()).flatMap((post) => chunkLines(post, size));
 }
 
 function parseArray(text) {

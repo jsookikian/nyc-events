@@ -17,6 +17,7 @@ export default [
     ingestion_method: "web_calendar",
     url: "https://theskint.com/feed/",
     extractor: "rss-llm",
+    max_items: 3, // only the newest posts; older ones are mostly past events
     enabled: false,
     default_categories: "community",
     note: "Daily roundup posts of free/cheap NYC events; each post lists many events with links.",
@@ -39,7 +40,7 @@ export default [
     ingestion_method: "web_calendar",
     url: "https://interferencearchive.org/events/",
     extractor: "html-llm",
-    enabled: false,
+    enabled: true,
     venue_hint: { name: "Interference Archive", address: "314 7th St, Brooklyn, NY 11215" },
     default_categories: "community",
   },

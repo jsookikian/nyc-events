@@ -1,3 +1,5 @@
+import { syncSources } from "./sync-sources.js";
+
 // DB-backed job queue. All timestamps are written from JS as ISO strings so text comparisons in SQL
 // (run_after <= $now) are reliable on CosmicDB; never rely on the now() default for queue columns.
 
@@ -8,14 +10,14 @@ const REDISPATCH_MS = 20 * 60 * 60 * 1000; // a source is re-ingested about once
 const iso = (d) => new Date(d).toISOString();
 
 // Enqueue unless an identical job is already queued or running. Returns true when a job was added.
-export async function enqueue(ctx, kind, sourceId = null, runAfter = new Date()) {
-  const dup = sourceId
+export async function enqueue(ctx, kind, sourceId = null, runAfter = new Date(), payload = null, dedupe = true) {
+  const dup = !dedupe ? [] : sourceId
     ? await ctx.db.query(`SELECT id FROM nycev_jobs WHERE kind = $1 AND source_id = $2 AND status IN ('queued','running') LIMIT 1`, [kind, sourceId])
     : await ctx.db.query(`SELECT id FROM nycev_jobs WHERE kind = $1 AND source_id IS NULL AND status IN ('queued','running') LIMIT 1`, [kind]);
   if (dup.length) return false;
   await ctx.db.query(
-    `INSERT INTO nycev_jobs (kind, source_id, status, run_after, created_at) VALUES ($1, $2, 'queued', $3, $3)`,
-    [kind, sourceId, iso(runAfter)],
+    `INSERT INTO nycev_jobs (kind, source_id, status, run_after, created_at, payload) VALUES ($1, $2, 'queued', $3, $3, $4)`,
+    [kind, sourceId, iso(runAfter), payload],
   );
   return true;
 }
@@ -34,14 +36,16 @@ export async function reap(ctx, now) {
 // Once a day per enabled source (and whenever events are waiting for classification).
 export async function dispatch(ctx, now) {
   let added = 0;
-  const sources = await ctx.db.query(`SELECT id FROM nycev_sources WHERE enabled = true`, []);
+  await syncSources(ctx);
+  const sources = await ctx.db.query(`SELECT id, extractor FROM nycev_sources WHERE enabled = true`, []);
   const cutoff = iso(now.getTime() - REDISPATCH_MS);
   for (const s of sources) {
     const recent = await ctx.db.query(
-      `SELECT id FROM nycev_jobs WHERE kind = 'ingest' AND source_id = $1 AND (status IN ('queued','running') OR run_after > $2) LIMIT 1`,
+      `SELECT id FROM nycev_jobs WHERE kind IN ('ingest','extract-plan') AND source_id = $1 AND (status IN ('queued','running') OR run_after > $2) LIMIT 1`,
       [s.id, cutoff],
     );
-    if (!recent.length && (await enqueue(ctx, "ingest", s.id, now))) added++;
+    const kind = s.extractor === "jsonld" ? "ingest" : "extract-plan";
+    if (!recent.length && (await enqueue(ctx, kind, s.id, now))) added++;
   }
   const waiting = await ctx.db.query(
     `SELECT count(*) AS n FROM nycev_events WHERE class_version IS NULL AND status != 'rejected' AND reviewed = false`,
@@ -70,8 +74,8 @@ export async function succeed(ctx, job, now, result) {
 }
 
 // A failed job is retried with a growing delay until it has used MAX_ATTEMPTS, then stays 'failed'.
-export async function fail(ctx, job, now, message) {
-  const exhausted = job.attempts >= MAX_ATTEMPTS;
+export async function fail(ctx, job, now, message, permanent = false) {
+  const exhausted = permanent || job.attempts >= MAX_ATTEMPTS;
   await ctx.db.query(
     `UPDATE nycev_jobs SET status = $2, last_error = $3, finished_at = $4, run_after = $5 WHERE id = $1`,
     [
