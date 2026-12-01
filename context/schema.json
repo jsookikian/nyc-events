@@ -1,5 +1,5 @@
 {
-  "version": "3",
+  "version": "4",
   "tables": [
     {
       "name": "nycev_sources",
@@ -49,10 +49,12 @@
         { "name": "address", "type": "text" },
         { "name": "borough", "type": "text" },
         { "name": "borough_confidence", "type": "real" },
-        { "name": "price_tier", "type": "text not null default 'unknown'" },
+        { "name": "price_tier", "type": "text not null default 'unlisted'" },
         { "name": "price_min", "type": "real" },
         { "name": "price_max", "type": "real" },
         { "name": "url", "type": "text not null" },
+        { "name": "link_host", "type": "text" },
+        { "name": "link_external", "type": "boolean not null default false" },
         { "name": "status", "type": "text not null default 'pending'" },
         { "name": "reviewed", "type": "boolean not null default false" },
         { "name": "missing_since", "type": "timestamptz" },

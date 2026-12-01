@@ -52,7 +52,7 @@ export function priceFromOffers(offers) {
   const nums = list
     .map((o) => (o && o.price != null && o.price !== "" ? Number(String(o.price).replace(/[^0-9.]/g, "")) : NaN))
     .filter((n) => Number.isFinite(n));
-  if (!nums.length) return { tier: "unknown", min: null, max: null };
+  if (!nums.length) return { tier: "unlisted", min: null, max: null };
   const min = Math.min(...nums);
   const max = Math.max(...nums);
   return { tier: max === 0 ? "free" : "paid", min, max };
@@ -94,7 +94,37 @@ export function categoriesFor(text, defaults) {
   return [...found];
 }
 
-// Publish gate: valid date + link + known price tier, else pending for review.
-export function statusFor({ startsAt, url, tier }) {
-  return startsAt && url && tier !== "unknown" ? "published" : "pending";
+// Publish gate: valid date and a link. A missing price is NOT a reason to hold an event back: it
+// publishes with price_tier 'unlisted' and the UI shows "Price not listed".
+export function statusFor({ startsAt, url }) {
+  return startsAt && url ? "published" : "pending";
+}
+
+// Many sources' JSON-LD descriptions are templated: "<Title> — a <kind> class at <Venue>, <venue blurb>,
+// taught by <Name>." The venue blurb is boilerplate (and made every event look like woodworking), so we
+// keep only the part that varies. Returns { summary, kind } where kind is the class-type phrase.
+export function describe(name, description, venue) {
+  if (!description) return { summary: null, kind: "" };
+  let d = String(description).trim();
+  const lead = `${name} — `;
+  if (d.startsWith(lead)) d = d.slice(lead.length);
+  const teacher = (d.match(/taught by ([^.]+?)\.?$/i) || [])[1] || null;
+  let kind = d;
+  if (venue) {
+    const i = d.indexOf(` at ${venue}`);
+    if (i >= 0) kind = d.slice(0, i);
+  }
+  kind = kind.replace(/\s*,?\s*taught by .*/i, "").trim();
+  const head = kind || d;
+  const cap = head.charAt(0).toUpperCase() + head.slice(1);
+  const summary = (teacher ? `${cap}, taught by ${teacher}` : cap).slice(0, 160);
+  return { summary, kind: head };
+}
+
+export function linkHost(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch (_) {
+    return null;
+  }
 }

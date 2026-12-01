@@ -10,7 +10,10 @@
 import { createHash } from "node:crypto";
 import { route, json } from "../system/serverless";
 import { extractJsonLdEvents, eventsPayload } from "./lib/jsonld.js";
-import { parseStart, priceFromOffers, addressOf, categoriesFor, statusFor } from "./lib/normalize.js";
+import { parseStart, priceFromOffers, addressOf, categoriesFor, statusFor, describe, linkHost } from "./lib/normalize.js";
+
+// Bump when extraction/normalization rules change so unchanged pages are reprocessed.
+const EXTRACTOR_VERSION = "v2";
 import { boroughFor, LOW_CONFIDENCE } from "./lib/geo.js";
 
 const UA = "nyc-events-personal-aggregator/0.1 (personal project; link-back only)";
@@ -19,7 +22,7 @@ const CHUNK = 10;
 const COLS = [
   "source_id", "source_event_key", "starts_at", "local_date", "local_time", "all_day", "title", "summary",
   "venue_name", "address", "borough", "borough_confidence", "price_tier", "price_min", "price_max",
-  "url", "status", "extraction_method", "content_hash", "fetched_at",
+  "url", "link_host", "link_external", "status", "extraction_method", "content_hash", "fetched_at",
 ];
 
 function eventKey(e) {
@@ -31,6 +34,7 @@ export default route({
     const q = new URL(request.url).searchParams;
     const slug = q.get("source");
     const dry = q.get("dry") === "1";
+    const force = q.get("force") === "1";
     if (!slug) return json({ error: "pass ?source=<slug>" }, { status: 400 });
 
     const t0 = Date.now();
@@ -62,14 +66,14 @@ export default route({
 
     // 2. extract (rung 2: JSON-LD)
     const raw = extractJsonLdEvents(html);
-    const hash = createHash("sha256").update(eventsPayload(raw)).digest("hex");
+    const hash = createHash("sha256").update(EXTRACTOR_VERSION + eventsPayload(raw)).digest("hex");
 
     // 3. validate against the last good run: zero rows, or a >50% drop, is suspicious and never replaces data
     const last = src.last_row_count;
     if (raw.length === 0 || (last && raw.length < last * 0.5)) {
       return fail(`validation: got ${raw.length} events, last good run had ${last ?? "none"}`, { rows: raw.length });
     }
-    if (hash === src.last_content_hash && !dry) {
+    if (hash === src.last_content_hash && !dry && !force) {
       await ctx.db.query(
         `UPDATE nycev_sources SET last_fetched_at = $2, last_success_at = $2, stale = false, last_error = NULL WHERE id = $1`,
         [src.id, runStart],
@@ -96,17 +100,22 @@ export default route({
       const lowGeo = geo.borough == null || (geo.confidence != null && geo.confidence < LOW_CONFIDENCE);
       const url = e.url || (e.offers && (Array.isArray(e.offers) ? e.offers[0] : e.offers).url) || src.url;
       const key = eventKey(e) + "";
-      const status = lowGeo && geo.borough == null ? "pending" : statusFor({ startsAt: start.startsAt, url, tier: price.tier });
+      const venue = (e.location && e.location.name) || null;
+      const { summary, kind } = describe(String(e.name), e.description, venue);
+      const host = linkHost(url);
+      const srcHost = linkHost(src.url);
+      const external = !!host && !!srcHost && host !== srcHost && !host.endsWith("." + srcHost);
+      const status = statusFor({ startsAt: start.startsAt, url });
       const row = [
         src.id, key, start.startsAt.toISOString(), start.localDate, start.localTime, start.allDay,
-        String(e.name).slice(0, 300), e.description ? String(e.description).slice(0, 500) : null,
-        (e.location && e.location.name) || null, addr, geo.borough, geo.confidence,
-        price.tier, price.min, price.max, url, status, "jsonld", hash, runStart,
+        String(e.name).slice(0, 300), summary, venue, addr, geo.borough, geo.confidence,
+        price.tier, price.min, price.max, url, host, external, status, "jsonld", hash, runStart,
       ];
       const dedupeKey = key + "|" + row[2];
       if (cats.has(dedupeKey)) continue; // same event listed twice in one page
       rows.push(row);
-      cats.set(dedupeKey, categoriesFor(`${e.name} ${e.description || ""}`, src.default_categories));
+      // Classify on the title and the class-type phrase only; never on the venue boilerplate.
+      cats.set(dedupeKey, categoriesFor(`${e.name} ${kind}`, src.default_categories));
     }
     timings.normalize_ms = Date.now() - t0 - timings.fetch_ms;
 
@@ -149,6 +158,14 @@ export default route({
       const k = r.source_event_key + "|" + new Date(r.starts_at).toISOString();
       for (const slugC of cats.get(k) || []) joins.push([r.id, slugC]);
     }
+    // Replace (not append to) the categories of every event this run rewrote, so a fixed rule drops stale tags.
+    for (let i = 0; i < idRows.length; i += 40) {
+      const ids = idRows.slice(i, i + 40).map((r) => r.id);
+      await ctx.db.query(
+        `DELETE FROM nycev_event_categories WHERE event_id IN (${ids.map((_, k) => `$${k + 1}`).join(",")})`,
+        ids,
+      );
+    }
     for (let i = 0; i < joins.length; i += 40) {
       const chunk = joins.slice(i, i + 40);
       await ctx.db.query(
@@ -170,7 +187,7 @@ export default route({
       [src.id, runStart, raw.length, hash],
     );
     timings.total_ms = Date.now() - t0;
-    const pending = rows.filter((r) => r[16] === "pending").length;
+    const pending = rows.filter((r) => r[COLS.indexOf("status")] === "pending").length;
     ctx.log.info("ingest", { slug, parsed: raw.length, written, pending, markedMissing: missing.length, ...timings });
     return json({ ok: true, parsed: raw.length, written, pending, skippedBadDate, skippedPast, skippedFar, markedMissing: missing.length, timings });
   },
