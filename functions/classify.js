@@ -50,7 +50,9 @@ export default route({
     const prompt =
       `Allowed category slugs (use these exact slugs only):\n${list}\n\n` +
       `For each event return {"i": <index>, "cats": [1 to ${MAX_CATS} slugs]}. Prefer the most specific slug ` +
-      `(e.g. diy/woodworking over diy). If unclear use ["other"].\n\nEvents:\n${JSON.stringify(items)}`;
+      `(e.g. diy/woodworking over diy). Classify by TOPIC. Do not add the generic format tag learning/class ` +
+      `when a topical slug already applies; use it only for instructional events with no better topical fit. ` +
+      `If unclear use ["other"].\n\nEvents:\n${JSON.stringify(items)}`;
 
     let out;
     try {
