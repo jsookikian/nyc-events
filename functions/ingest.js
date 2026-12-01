@@ -10,10 +10,13 @@
 import { createHash } from "node:crypto";
 import { route, json } from "../system/serverless";
 import { extractJsonLdEvents, eventsPayload } from "./lib/jsonld.js";
-import { parseStart, priceFromOffers, addressOf, categoriesFor, statusFor, describe, linkHost } from "./lib/normalize.js";
+import {
+  parseStart, priceFromOffers, addressOf, categoriesFor, statusFor, describe, linkHost, seriesKey, isExternalLink,
+} from "./lib/normalize.js";
+import SOURCE_CONFIG from "./lib/sources.json";
 
 // Bump when extraction/normalization rules change so unchanged pages are reprocessed.
-const EXTRACTOR_VERSION = "v2";
+const EXTRACTOR_VERSION = "v3";
 import { boroughFor, LOW_CONFIDENCE } from "./lib/geo.js";
 
 const UA = "nyc-events-personal-aggregator/0.1 (personal project; link-back only)";
@@ -22,7 +25,7 @@ const CHUNK = 10;
 const COLS = [
   "source_id", "source_event_key", "starts_at", "local_date", "local_time", "all_day", "title", "summary",
   "venue_name", "address", "borough", "borough_confidence", "price_tier", "price_min", "price_max",
-  "url", "link_host", "link_external", "status", "extraction_method", "content_hash", "fetched_at",
+  "url", "link_host", "link_external", "status", "extraction_method", "content_hash", "fetched_at", "series_key",
 ];
 
 function eventKey(e) {
@@ -44,6 +47,20 @@ export default route({
     const srcRows = await ctx.db.query(`SELECT * FROM nycev_sources WHERE slug = $1 AND enabled = true`, [slug]);
     const src = srcRows[0];
     if (!src) return json({ error: `no enabled source '${slug}'` }, { status: 404 });
+
+    // Source config lives in the repo (functions/lib/sources.json) and is synced to the row on every run.
+    const cfg = SOURCE_CONFIG.find((s) => s.slug === slug);
+    if (cfg) {
+      src.default_categories = cfg.default_categories ?? src.default_categories;
+      src.allowed_link_hosts = JSON.stringify(cfg.allowed_link_hosts || []);
+      await ctx.db.query(`UPDATE nycev_sources SET default_categories = $2, allowed_link_hosts = $3 WHERE id = $1`, [
+        src.id, src.default_categories ?? null, src.allowed_link_hosts,
+      ]);
+    }
+    let allowedHosts = [];
+    try { allowedHosts = JSON.parse(src.allowed_link_hosts || "[]"); } catch (_) {}
+    const ownHost = linkHost(src.url);
+    if (ownHost) allowedHosts.push(ownHost);
 
     const fail = async (msg, extra = {}) => {
       await ctx.db.query(
@@ -103,13 +120,13 @@ export default route({
       const venue = (e.location && e.location.name) || null;
       const { summary, kind } = describe(String(e.name), e.description, venue);
       const host = linkHost(url);
-      const srcHost = linkHost(src.url);
-      const external = !!host && !!srcHost && host !== srcHost && !host.endsWith("." + srcHost);
+      const external = isExternalLink(host, allowedHosts);
       const status = statusFor({ startsAt: start.startsAt, url });
       const row = [
         src.id, key, start.startsAt.toISOString(), start.localDate, start.localTime, start.allDay,
         String(e.name).slice(0, 300), summary, venue, addr, geo.borough, geo.confidence,
         price.tier, price.min, price.max, url, host, external, status, "jsonld", hash, runStart,
+        seriesKey(e.name),
       ];
       const dedupeKey = key + "|" + row[2];
       if (cats.has(dedupeKey)) continue; // same event listed twice in one page
@@ -137,7 +154,7 @@ export default route({
         `INSERT INTO nycev_events (${COLS.join(",")}) VALUES ${values}
          ON CONFLICT (source_id, source_event_key, starts_at) DO UPDATE SET ${update}, missing_since = NULL
          WHERE nycev_events.reviewed = false
-         RETURNING id, source_event_key, starts_at`,
+         RETURNING id, source_event_key, starts_at, class_version`,
         chunk.flat(),
       );
       idRows.push(...back);
@@ -153,14 +170,17 @@ export default route({
     }
 
     // 6. categories (join table), idempotent; only rows the upsert actually wrote (never reviewed rows)
+    // Rule-based categories are only a first pass: events the LLM classifier has already handled
+    // (class_version set) keep their categories untouched.
+    const ruleRows = idRows.filter((r) => !r.class_version);
     const joins = [];
-    for (const r of idRows) {
+    for (const r of ruleRows) {
       const k = r.source_event_key + "|" + new Date(r.starts_at).toISOString();
       for (const slugC of cats.get(k) || []) joins.push([r.id, slugC]);
     }
-    // Replace (not append to) the categories of every event this run rewrote, so a fixed rule drops stale tags.
-    for (let i = 0; i < idRows.length; i += 40) {
-      const ids = idRows.slice(i, i + 40).map((r) => r.id);
+    // Replace (not append to) the categories of every rule-classified event, so a fixed rule drops stale tags.
+    for (let i = 0; i < ruleRows.length; i += 40) {
+      const ids = ruleRows.slice(i, i + 40).map((r) => r.id);
       await ctx.db.query(
         `DELETE FROM nycev_event_categories WHERE event_id IN (${ids.map((_, k) => `$${k + 1}`).join(",")})`,
         ids,
@@ -174,6 +194,25 @@ export default route({
         chunk.flat(),
       );
     }
+
+    // 6b. series: one row per (source, normalized title); events link to it. Grouping is a UI concern,
+    // the data stays one row per occurrence so date-range filters remain exact.
+    const seriesTitles = new Map();
+    for (const r of rows) seriesTitles.set(r[COLS.indexOf("series_key")], r[COLS.indexOf("title")]);
+    const seriesList = [...seriesTitles.entries()];
+    for (let i = 0; i < seriesList.length; i += 40) {
+      const chunk = seriesList.slice(i, i + 40);
+      await ctx.db.query(
+        `INSERT INTO nycev_series (source_id, series_key, title) VALUES ${chunk.map((_, r) => `($1,$${r * 2 + 2},$${r * 2 + 3})`).join(",")}
+         ON CONFLICT (source_id, series_key) DO NOTHING`,
+        [src.id, ...chunk.flat()],
+      );
+    }
+    await ctx.db.query(
+      `UPDATE nycev_events SET series_id = (SELECT s.id FROM nycev_series s WHERE s.source_id = nycev_events.source_id AND s.series_key = nycev_events.series_key)
+       WHERE source_id = $1 AND series_key IS NOT NULL AND series_id IS NULL`,
+      [src.id],
+    );
 
     // 7. mark upcoming events this source no longer lists (hidden after consecutive misses; never deleted)
     const missing = await ctx.db.query(

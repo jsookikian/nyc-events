@@ -1,0 +1,7 @@
+[
+  {
+    "slug": "recess-grove",
+    "default_categories": "learning/class",
+    "allowed_link_hosts": ["recessgrove.com", "book.squareup.com"]
+  }
+]

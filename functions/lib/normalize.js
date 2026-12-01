@@ -115,10 +115,24 @@ export function describe(name, description, venue) {
     if (i >= 0) kind = d.slice(0, i);
   }
   kind = kind.replace(/\s*,?\s*taught by .*/i, "").trim();
-  const head = kind || d;
+  // Sources sometimes template a placeholder type ("a other class"); drop it instead of showing it.
+  if (/^an? (other|misc\w*|n\/a)\b/i.test(kind)) kind = "";
+  const head = kind || "Class";
   const cap = head.charAt(0).toUpperCase() + head.slice(1);
   const summary = (teacher ? `${cap}, taught by ${teacher}` : cap).slice(0, 160);
   return { summary, kind: head };
+}
+
+// A series is the same source + the same normalized title. Bracketed format suffixes stay part of the key
+// ("Hardwood serving board [date night]" is a different offering from "[regular format]").
+export function seriesKey(title) {
+  return String(title).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 200);
+}
+
+// True when the link's host is neither a listed allowed host nor a subdomain of one.
+export function isExternalLink(host, allowedHosts) {
+  if (!host) return false;
+  return !allowedHosts.some((h) => host === h || host.endsWith("." + h));
 }
 
 export function linkHost(url) {

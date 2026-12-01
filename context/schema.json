@@ -1,5 +1,5 @@
 {
-  "version": "4",
+  "version": "5",
   "tables": [
     {
       "name": "nycev_sources",
@@ -13,6 +13,7 @@
         { "name": "extractor", "type": "text not null default 'jsonld'" },
         { "name": "default_tz", "type": "text not null default 'America/New_York'" },
         { "name": "default_categories", "type": "text" },
+        { "name": "allowed_link_hosts", "type": "text" },
         { "name": "enabled", "type": "boolean not null default true" },
         { "name": "last_fetched_at", "type": "timestamptz" },
         { "name": "last_success_at", "type": "timestamptz" },
@@ -33,10 +34,24 @@
       ]
     },
     {
+      "name": "nycev_series",
+      "columns": [
+        { "name": "id", "type": "uuid primary key default uuidv7()" },
+        { "name": "source_id", "type": "uuid not null", "references": "nycev_sources" },
+        { "name": "series_key", "type": "text not null" },
+        { "name": "title", "type": "text not null" },
+        { "name": "created_at", "type": "timestamptz not null default now()" }
+      ],
+      "indexes": [{ "columns": ["source_id", "series_key"], "unique": true }]
+    },
+    {
       "name": "nycev_events",
       "columns": [
         { "name": "id", "type": "uuid primary key default uuidv7()" },
         { "name": "source_id", "type": "uuid not null", "references": "nycev_sources" },
+        { "name": "series_key", "type": "text" },
+        { "name": "series_id", "type": "uuid", "references": "nycev_series" },
+        { "name": "class_version", "type": "text" },
         { "name": "source_event_key", "type": "text not null" },
         { "name": "starts_at", "type": "timestamptz not null" },
         { "name": "ends_at", "type": "timestamptz" },

@@ -38,6 +38,14 @@ export default route({
       `SELECT e.title, group_concat(DISTINCT c.category_slug) AS cats FROM nycev_events e
          JOIN nycev_event_categories c ON c.event_id = e.id GROUP BY e.title ORDER BY e.title LIMIT 60`,
     );
-    return json({ summaries, external, catSummary, byStatus, byTier, byBorough, byCat, eventsWithoutCategory: noCat[0], duplicateKeys: dupes, pendingSample, priceDist, nulls: nulls[0], srcs, titles, catByEvent, local });
+    const classVersions = await q(`SELECT class_version, count(*) AS n FROM nycev_events GROUP BY class_version`);
+    const seriesSizes = await q(
+      `SELECT s.title, count(e.id) AS dates, min(e.local_date) AS first_date, max(e.local_date) AS last_date
+         FROM nycev_series s JOIN nycev_events e ON e.series_id = s.id GROUP BY s.id, s.title ORDER BY dates DESC LIMIT 15`,
+    );
+    const seriesTotals = await q(
+      `SELECT (SELECT count(*) FROM nycev_series) AS series, (SELECT count(*) FROM nycev_events WHERE series_id IS NULL) AS events_without_series`,
+    );
+    return json({ classVersions, seriesSizes, seriesTotals: seriesTotals[0], summaries, external, catSummary, byStatus, byTier, byBorough, byCat, eventsWithoutCategory: noCat[0], duplicateKeys: dupes, pendingSample, priceDist, nulls: nulls[0], srcs, titles, catByEvent, local });
   },
 });
