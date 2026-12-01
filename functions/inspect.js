@@ -32,6 +32,12 @@ export default route({
          JOIN nycev_event_categories c ON c.event_id = e.id GROUP BY e.id, e.title ORDER BY e.title LIMIT 40`,
     );
     const titles = await q(`SELECT title, count(*) AS n, min(price_min) AS pmin, max(price_min) AS pmax FROM nycev_events GROUP BY title ORDER BY n DESC LIMIT 40`);
-    return json({ byStatus, byTier, byBorough, byCat, eventsWithoutCategory: noCat[0], duplicateKeys: dupes, pendingSample, priceDist, nulls: nulls[0], srcs, titles, catByEvent, local });
+    const summaries = await q(`SELECT title, summary FROM nycev_events GROUP BY title, summary ORDER BY title LIMIT 14`);
+    const external = await q(`SELECT title, link_host, price_tier, status FROM nycev_events WHERE link_external = true GROUP BY title, link_host, price_tier, status ORDER BY title`);
+    const catSummary = await q(
+      `SELECT e.title, group_concat(DISTINCT c.category_slug) AS cats FROM nycev_events e
+         JOIN nycev_event_categories c ON c.event_id = e.id GROUP BY e.title ORDER BY e.title LIMIT 60`,
+    );
+    return json({ summaries, external, catSummary, byStatus, byTier, byBorough, byCat, eventsWithoutCategory: noCat[0], duplicateKeys: dupes, pendingSample, priceDist, nulls: nulls[0], srcs, titles, catByEvent, local });
   },
 });
