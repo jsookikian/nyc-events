@@ -13,7 +13,7 @@ import { extractJsonLdEvents, eventsPayload } from "./lib/jsonld.js";
 import {
   parseStart, priceFromOffers, addressOf, categoriesFor, statusFor, describe, linkHost, seriesKey, isExternalLink,
 } from "./lib/normalize.js";
-import SOURCE_CONFIG from "./lib/sources.json";
+import SOURCE_CONFIG from "./lib/sources.js";
 
 // Bump when extraction/normalization rules change so unchanged pages are reprocessed.
 const EXTRACTOR_VERSION = "v3";
@@ -34,6 +34,16 @@ function eventKey(e) {
 
 export default route({
   async GET(request, ctx) {
+    try {
+      return await run(request, ctx);
+    } catch (e) {
+      // Surface the real error as JSON instead of the platform's generic 500 page.
+      return json({ ok: false, crashed: true, error: String((e && e.stack) || e).slice(0, 1500) }, { status: 200 });
+    }
+  },
+});
+
+async function run(request, ctx) {
     const q = new URL(request.url).searchParams;
     const slug = q.get("source");
     const dry = q.get("dry") === "1";
@@ -229,5 +239,4 @@ export default route({
     const pending = rows.filter((r) => r[COLS.indexOf("status")] === "pending").length;
     ctx.log.info("ingest", { slug, parsed: raw.length, written, pending, markedMissing: missing.length, ...timings });
     return json({ ok: true, parsed: raw.length, written, pending, skippedBadDate, skippedPast, skippedFar, markedMissing: missing.length, timings });
-  },
-});
+}
