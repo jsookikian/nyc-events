@@ -1,0 +1,37 @@
+/* {
+  "function-description": {
+    "title": "Inspect data (read-only)",
+    "description": "Aggregates and integrity checks over the events tables. Read-only; remove before launch.",
+    "public": true,
+    "exported": false
+  }
+} */
+
+import { route, json } from "../system/serverless";
+
+export default route({
+  async GET(request, ctx) {
+    const q = (sql, p = []) => ctx.db.query(sql, p);
+    const [byStatus, byTier, byBorough, byCat, noCat, dupes, pendingSample, priceDist, local, srcs, nulls] = await Promise.all([
+      q(`SELECT status, count(*) AS n FROM nycev_events GROUP BY status`),
+      q(`SELECT price_tier, status, count(*) AS n FROM nycev_events GROUP BY price_tier, status`),
+      q(`SELECT borough, count(*) AS n FROM nycev_events GROUP BY borough`),
+      q(`SELECT category_slug, count(*) AS n FROM nycev_event_categories GROUP BY category_slug ORDER BY n DESC`),
+      q(`SELECT count(*) AS n FROM nycev_events e WHERE NOT EXISTS (SELECT 1 FROM nycev_event_categories c WHERE c.event_id = e.id)`),
+      q(`SELECT source_event_key, starts_at, count(*) AS n FROM nycev_events GROUP BY source_event_key, starts_at HAVING count(*) > 1`),
+      q(`SELECT title, local_date, local_time, price_tier, url FROM nycev_events WHERE status = 'pending' ORDER BY local_date LIMIT 20`),
+      q(`SELECT price_min, count(*) AS n FROM nycev_events GROUP BY price_min ORDER BY n DESC LIMIT 12`),
+      q(`SELECT local_date, count(*) AS n FROM nycev_events GROUP BY local_date ORDER BY local_date LIMIT 40`),
+      q(`SELECT slug, last_fetched_at, last_success_at, last_row_count, stale, last_error FROM nycev_sources`),
+      q(`SELECT sum(CASE WHEN summary IS NULL THEN 1 ELSE 0 END) AS no_summary, sum(CASE WHEN venue_name IS NULL THEN 1 ELSE 0 END) AS no_venue,
+                sum(CASE WHEN address IS NULL THEN 1 ELSE 0 END) AS no_address, sum(CASE WHEN borough IS NULL THEN 1 ELSE 0 END) AS no_borough,
+                sum(CASE WHEN local_time IS NULL THEN 1 ELSE 0 END) AS no_time, count(*) AS total FROM nycev_events`),
+    ]);
+    const catByEvent = await q(
+      `SELECT e.title, group_concat(c.category_slug, ',') AS cats FROM nycev_events e
+         JOIN nycev_event_categories c ON c.event_id = e.id GROUP BY e.id, e.title ORDER BY e.title LIMIT 40`,
+    );
+    const titles = await q(`SELECT title, count(*) AS n, min(price_min) AS pmin, max(price_min) AS pmax FROM nycev_events GROUP BY title ORDER BY n DESC LIMIT 40`);
+    return json({ byStatus, byTier, byBorough, byCat, eventsWithoutCategory: noCat[0], duplicateKeys: dupes, pendingSample, priceDist, nulls: nulls[0], srcs, titles, catByEvent, local });
+  },
+});
