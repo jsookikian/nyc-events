@@ -1,6 +1,25 @@
 {
-  "version": "1",
+  "version": "2",
   "tables": [
+    {
+      "name": "nycev_jobs",
+      "columns": [
+        { "name": "id", "type": "uuid primary key default uuidv7()" },
+        { "name": "kind", "type": "text not null" },
+        { "name": "status", "type": "text not null default 'queued'" },
+        { "name": "attempts", "type": "integer not null default 0" },
+        { "name": "run_after", "type": "timestamptz not null default now()" },
+        { "name": "claimed_at", "type": "timestamptz" }
+      ]
+    },
+    {
+      "name": "nycev_tick_log",
+      "columns": [
+        { "name": "id", "type": "uuid primary key default uuidv7()" },
+        { "name": "at", "type": "timestamptz not null default now()" },
+        { "name": "note", "type": "text not null" }
+      ]
+    },
     {
       "name": "nycev_spike_events",
       "columns": [
