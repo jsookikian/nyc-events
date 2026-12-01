@@ -1,0 +1,6 @@
+space:
+  title: NYC Events
+  kind: managed
+  subdomain: nyc-events
+  visibility: private
+  source: github

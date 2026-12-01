@@ -1,0 +1,16 @@
+{
+  "version": "1",
+  "tables": [
+    {
+      "name": "nycev_spike_events",
+      "columns": [
+        { "name": "source_event_key", "type": "text not null" },
+        { "name": "starts_at_local", "type": "text not null" },
+        { "name": "title", "type": "text not null" },
+        { "name": "price", "type": "text" },
+        { "name": "url", "type": "text" },
+        { "name": "fetched_at", "type": "timestamptz not null default now()" }
+      ]
+    }
+  ]
+}
