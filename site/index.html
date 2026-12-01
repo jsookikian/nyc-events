@@ -1,1 +1,45 @@
-<h1>NYC Events (spike)</h1><p>Gate-check build. Call api/spike.</p>
+<link rel="stylesheet" href="feed.css">
+<a class="skip" href="#feed">Skip to events</a>
+<div class="feed-page">
+  <header class="f-head">
+    <span class="f-record" aria-hidden="true"></span>
+    <div><h1>NYC Events</h1>
+    <p class="f-updated" id="updated" aria-live="polite"></p></div>
+  </header>
+
+  <section class="f-controls" aria-label="Filters">
+    <fieldset class="f-group">
+      <legend>When</legend>
+      <div class="f-chips" id="range-chips"></div>
+      <div class="f-custom" id="custom-range" hidden>
+        <label>From <input type="date" id="from-input"></label>
+        <label>To <input type="date" id="to-input"></label>
+        <p class="f-hint" id="range-error" role="alert" hidden></p>
+      </div>
+    </fieldset>
+
+    <div class="f-row">
+      <button type="button" class="f-toggle f-toggle-free" id="free-toggle" aria-pressed="false">
+        <span class="f-switch" aria-hidden="true"></span> Free only
+      </button>
+      <button type="button" class="f-toggle" id="boroughs-toggle" aria-pressed="false">
+        <span class="f-switch" aria-hidden="true"></span> More boroughs
+      </button>
+      <span class="f-hint" id="boroughs-note">Manhattan + Brooklyn</span>
+    </div>
+
+    <fieldset class="f-group">
+      <legend>Interests</legend>
+      <div id="interests" class="f-interests"></div>
+      <button type="button" class="f-link" id="clear-interests" hidden>Clear interests</button>
+    </fieldset>
+  </section>
+
+  <main id="feed" class="f-feed" tabindex="-1" aria-busy="true">
+    <p class="f-summary" id="summary" role="status"></p>
+    <div id="results"></div>
+  </main>
+
+  <footer class="f-foot">Listings link back to their sources. Check the source for the latest details.</footer>
+</div>
+<script src="feed.js"></script>

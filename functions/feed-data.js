@@ -1,0 +1,146 @@
+/* {
+  "function-description": {
+    "title": "Feed data (read-only)",
+    "description": "Published, still-listed events in a date range (one row per date) with series, categories, category counts and source freshness. Read-only; all request input is validated and bound as SQL parameters.",
+    "public": true,
+    "exported": false
+  }
+} */
+
+import { route, json } from "../system/serverless";
+
+const MAX_ROWS = 500;
+const MAX_FACET_ROWS = 5000;
+const MAX_RANGE_DAYS = 400;
+const BOROUGHS = ["Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island"]; // plus "unknown" = null borough
+const FREE_TIERS = ["free", "free_rsvp", "donation"];
+
+function nyToday() {
+  // en-CA formats as YYYY-MM-DD
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+
+function addDays(ymd, n) {
+  const d = new Date(ymd + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+function validDate(s) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s || "")) return null;
+  const d = new Date(s + "T12:00:00Z");
+  return !isNaN(d) && d.toISOString().slice(0, 10) === s ? s : null;
+}
+
+// Builds the shared WHERE clause. Every request value goes into `params`; only fixed text is concatenated.
+function buildFilter(opts, withCats) {
+  const params = [];
+  const p = (v) => { params.push(v); return "$" + params.length; };
+  const where = [
+    "e.status = 'published'",
+    "e.missing_since IS NULL",
+    "e.local_date >= " + p(opts.from),
+    "e.local_date <= " + p(opts.to),
+  ];
+  if (opts.boroughs) {
+    const named = opts.boroughs.filter((b) => b !== "unknown");
+    const parts = [];
+    if (named.length) parts.push("e.borough IN (" + named.map(p).join(", ") + ")");
+    if (opts.boroughs.includes("unknown")) parts.push("e.borough IS NULL");
+    where.push("(" + parts.join(" OR ") + ")");
+  }
+  if (opts.free) where.push("e.price_tier IN (" + FREE_TIERS.map(p).join(", ") + ")");
+  if (withCats && opts.cats.length) {
+    // A selected slug matches itself and every descendant (slug starts with "slug/").
+    const ors = opts.cats.map((c) => "(ec.category_slug = " + p(c) + " OR ec.category_slug LIKE " + p(c + "/%") + ")");
+    where.push("EXISTS (SELECT 1 FROM nycev_event_categories ec WHERE ec.event_id = e.id AND (" + ors.join(" OR ") + "))");
+  }
+  return { where: where.join(" AND "), params };
+}
+
+export default route({
+  async GET(request, ctx) {
+    try {
+      const sp = new URL(request.url).searchParams;
+      const today = nyToday();
+
+      let from = validDate(sp.get("from")) || today;
+      let to = validDate(sp.get("to")) || addDays(from, 7);
+      if (to < from) to = from;
+      if (to > addDays(from, MAX_RANGE_DAYS)) to = addDays(from, MAX_RANGE_DAYS);
+
+      let boroughs = null;
+      if (sp.has("boroughs")) {
+        const allowed = BOROUGHS.concat(["unknown"]);
+        boroughs = sp.get("boroughs").split(",").map((s) => s.trim()).filter((s) => allowed.includes(s));
+        if (!boroughs.length) boroughs = null;
+      }
+      const cats = (sp.get("cats") || "").split(",").map((s) => s.trim()).filter((s) => /^[a-z0-9/-]{1,80}$/.test(s)).slice(0, 20);
+      const free = sp.get("free") === "1";
+      const opts = { from, to, boroughs, cats, free };
+
+      // 1) occurrences
+      const f = buildFilter(opts, true);
+      const rows = await ctx.db.query(
+        `SELECT e.id, e.title, e.summary, e.local_date, e.local_time, e.all_day, e.venue_name, e.address, e.borough,
+                e.price_tier, e.price_min, e.price_max, e.url, e.link_host, e.link_external, e.series_id,
+                s.title AS series_title, src.name AS source_name
+           FROM nycev_events e
+           JOIN nycev_sources src ON src.id = e.source_id
+           LEFT JOIN nycev_series s ON s.id = e.series_id
+          WHERE ${f.where}
+          ORDER BY e.local_date, COALESCE(e.local_time, '99:99'), e.title
+          LIMIT ${MAX_ROWS + 1}`,
+        f.params
+      );
+      const truncated = rows.length > MAX_ROWS;
+      const events = rows.slice(0, MAX_ROWS);
+
+      // 2) category slugs for the returned events
+      const byEvent = {};
+      if (events.length) {
+        const ids = events.map((e) => e.id);
+        const cp = await ctx.db.query(
+          `SELECT event_id, category_slug FROM nycev_event_categories WHERE event_id IN (${ids.map((_, i) => "$" + (i + 1)).join(", ")})`,
+          ids
+        );
+        for (const r of cp) (byEvent[r.event_id] = byEvent[r.event_id] || []).push(r.category_slug);
+      }
+      for (const e of events) e.cats = byEvent[e.id] || [];
+
+      // 3) category tree with counts for the current date/borough/price filters (ignores the interest
+      //    selection itself so the user can still see and add other interests)
+      const ff = buildFilter(opts, false);
+      const [cats0, pairs] = await Promise.all([
+        ctx.db.query(`SELECT slug, parent_slug, label, sort FROM nycev_categories ORDER BY sort, label`),
+        ctx.db.query(
+          `SELECT ec.event_id, ec.category_slug
+             FROM nycev_events e JOIN nycev_event_categories ec ON ec.event_id = e.id
+            WHERE ${ff.where} LIMIT ${MAX_FACET_ROWS}`,
+          ff.params
+        ),
+      ]);
+      const parentOf = {};
+      for (const c of cats0) parentOf[c.slug] = c.parent_slug || null;
+      const sets = {}; // slug -> Set(event ids), rolled up through ancestors so a parent counts each event once
+      for (const r of pairs) {
+        let slug = r.category_slug;
+        for (let depth = 0; slug && depth < 10; depth++) {
+          (sets[slug] = sets[slug] || new Set()).add(r.event_id);
+          slug = parentOf[slug];
+        }
+      }
+      const categories = cats0.map((c) => ({
+        slug: c.slug, parent_slug: c.parent_slug || null, label: c.label, sort: c.sort,
+        count: sets[c.slug] ? sets[c.slug].size : 0,
+      }));
+
+      // 4) source freshness
+      const sources = await ctx.db.query(`SELECT name, last_success_at, stale FROM nycev_sources WHERE enabled = true ORDER BY name`);
+
+      return json({ ok: true, asOf: new Date().toISOString(), today, from, to, truncated, events, categories, sources });
+    } catch (e) {
+      return json({ ok: false, error: String((e && e.message) || e) });
+    }
+  },
+});
