@@ -106,6 +106,7 @@
     if (b.dataset.decision) p = post({ action: "review", id: b.dataset.id, decision: b.dataset.decision });
     else if (b.dataset.kind === "ingest") p = post({ action: "enqueue", kind: "ingest", slug: b.dataset.slug });
     else if (b.dataset.queue) p = post({ action: "enqueue", kind: b.dataset.queue });
+    else if (b.dataset.retry) p = post({ action: "retry" });
     else { b.disabled = false; return; }
     p.then(load).catch(function () { b.disabled = false; });
   });

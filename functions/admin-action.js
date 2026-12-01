@@ -1,7 +1,7 @@
 /* {
   "function-description": {
     "title": "Admin actions",
-    "description": "POST JSON. {action:'enqueue', kind:'ingest'|'classify', slug?} queues a job for the next tick; {action:'review', id, decision:'approve'|'reject'} sets an event's status and locks it against re-scrape overwrites.",
+    "description": "POST JSON. {action:'enqueue', kind:'ingest'|'classify', slug?} queues a job for the next tick; {action:'retry'} makes all queued/failed jobs due now; {action:'review', id, decision:'approve'|'reject'} sets an event's status and locks it against re-scrape overwrites.",
     "public": true,
     "exported": false
   }
@@ -29,6 +29,16 @@ export default route({
           return json({ ok: true, queued: await enqueue(ctx, "ingest", s[0].id, new Date()) });
         }
         return json({ ok: false, error: "kind must be ingest or classify" }, { status: 400 });
+      }
+      if (body.action === "retry") {
+        // Make every waiting or failed job due immediately and give failed ones a fresh set of attempts.
+        const now = new Date().toISOString();
+        const rows = await ctx.db.query(
+          `UPDATE nycev_jobs SET status = 'queued', attempts = CASE WHEN status = 'failed' THEN 0 ELSE attempts END,
+             run_after = $1, finished_at = NULL WHERE status IN ('queued','failed') AND created_at IS NOT NULL RETURNING id`,
+          [now],
+        );
+        return json({ ok: true, retried: rows.length });
       }
       if (body.action === "review") {
         if (!UUID.test(String(body.id || ""))) return json({ ok: false, error: "bad id" }, { status: 400 });
