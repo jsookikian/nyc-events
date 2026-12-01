@@ -1,0 +1,43 @@
+{
+  "tables": [
+    {
+      "name": "nycev_categories",
+      "rows": [
+        { "slug": "diy", "label": "DIY & making", "sort": 10 },
+        { "slug": "diy/woodworking", "parent_slug": "diy", "label": "Woodworking", "sort": 11 },
+        { "slug": "diy/textiles", "parent_slug": "diy", "label": "Textiles & sewing", "sort": 12 },
+        { "slug": "diy/craft", "parent_slug": "diy", "label": "Crafts", "sort": 13 },
+        { "slug": "diy/ceramics", "parent_slug": "diy", "label": "Ceramics", "sort": 14 },
+        { "slug": "arts", "label": "Arts", "sort": 20 },
+        { "slug": "arts/drawing-painting", "parent_slug": "arts", "label": "Drawing & painting", "sort": 21 },
+        { "slug": "arts/writing", "parent_slug": "arts", "label": "Writing", "sort": 22 },
+        { "slug": "music", "label": "Music", "sort": 30 },
+        { "slug": "music/live", "parent_slug": "music", "label": "Live music", "sort": 31 },
+        { "slug": "music/jam", "parent_slug": "music", "label": "Jams & open mics", "sort": 32 },
+        { "slug": "comedy", "label": "Comedy", "sort": 40 },
+        { "slug": "learning", "label": "Learning", "sort": 50 },
+        { "slug": "learning/lecture", "parent_slug": "learning", "label": "Lectures & talks", "sort": 51 },
+        { "slug": "learning/class", "parent_slug": "learning", "label": "Classes & workshops", "sort": 52 },
+        { "slug": "repair", "label": "Repair", "sort": 60 },
+        { "slug": "community", "label": "Community", "sort": 70 },
+        { "slug": "community/social", "parent_slug": "community", "label": "Social", "sort": 71 },
+        { "slug": "other", "label": "Other", "sort": 99 }
+      ]
+    },
+    {
+      "name": "nycev_sources",
+      "rows": [
+        {
+          "id": "5e5f0c1a-0000-4000-8000-000000000001",
+          "slug": "recess-grove",
+          "name": "Recess Grove",
+          "source_type": "diy_workshop",
+          "ingestion_method": "web_calendar",
+          "url": "https://www.recessgrove.com/events",
+          "extractor": "jsonld",
+          "default_categories": "learning/class"
+        }
+      ]
+    }
+  ]
+}

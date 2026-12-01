@@ -1,16 +1,107 @@
 {
-  "version": "2",
+  "version": "3",
   "tables": [
+    {
+      "name": "nycev_sources",
+      "columns": [
+        { "name": "id", "type": "uuid primary key default uuidv7()" },
+        { "name": "slug", "type": "text not null" },
+        { "name": "name", "type": "text not null" },
+        { "name": "source_type", "type": "text not null" },
+        { "name": "ingestion_method", "type": "text not null" },
+        { "name": "url", "type": "text not null" },
+        { "name": "extractor", "type": "text not null default 'jsonld'" },
+        { "name": "default_tz", "type": "text not null default 'America/New_York'" },
+        { "name": "default_categories", "type": "text" },
+        { "name": "enabled", "type": "boolean not null default true" },
+        { "name": "last_fetched_at", "type": "timestamptz" },
+        { "name": "last_success_at", "type": "timestamptz" },
+        { "name": "last_row_count", "type": "integer" },
+        { "name": "last_content_hash", "type": "text" },
+        { "name": "stale", "type": "boolean not null default false" },
+        { "name": "last_error", "type": "text" }
+      ],
+      "indexes": [{ "columns": ["slug"], "unique": true }]
+    },
+    {
+      "name": "nycev_categories",
+      "columns": [
+        { "name": "slug", "type": "text primary key" },
+        { "name": "parent_slug", "type": "text" },
+        { "name": "label", "type": "text not null" },
+        { "name": "sort", "type": "integer not null default 0" }
+      ]
+    },
+    {
+      "name": "nycev_events",
+      "columns": [
+        { "name": "id", "type": "uuid primary key default uuidv7()" },
+        { "name": "source_id", "type": "uuid not null", "references": "nycev_sources" },
+        { "name": "source_event_key", "type": "text not null" },
+        { "name": "starts_at", "type": "timestamptz not null" },
+        { "name": "ends_at", "type": "timestamptz" },
+        { "name": "local_date", "type": "text not null" },
+        { "name": "local_time", "type": "text" },
+        { "name": "all_day", "type": "boolean not null default false" },
+        { "name": "title", "type": "text not null" },
+        { "name": "summary", "type": "text" },
+        { "name": "venue_name", "type": "text" },
+        { "name": "address", "type": "text" },
+        { "name": "borough", "type": "text" },
+        { "name": "borough_confidence", "type": "real" },
+        { "name": "price_tier", "type": "text not null default 'unknown'" },
+        { "name": "price_min", "type": "real" },
+        { "name": "price_max", "type": "real" },
+        { "name": "url", "type": "text not null" },
+        { "name": "status", "type": "text not null default 'pending'" },
+        { "name": "reviewed", "type": "boolean not null default false" },
+        { "name": "missing_since", "type": "timestamptz" },
+        { "name": "extraction_method", "type": "text not null" },
+        { "name": "content_hash", "type": "text" },
+        { "name": "fetched_at", "type": "timestamptz not null default now()" },
+        { "name": "created_at", "type": "timestamptz not null default now()" }
+      ],
+      "indexes": [
+        { "columns": ["source_id", "source_event_key", "starts_at"], "unique": true },
+        { "columns": ["local_date", "status"] },
+        { "columns": ["borough", "local_date"] }
+      ]
+    },
+    {
+      "name": "nycev_event_categories",
+      "columns": [
+        { "name": "event_id", "type": "uuid not null", "references": { "table": "nycev_events", "onDelete": "cascade" } },
+        { "name": "category_slug", "type": "text not null", "references": "nycev_categories" }
+      ],
+      "indexes": [
+        { "columns": ["event_id", "category_slug"], "unique": true },
+        { "columns": ["category_slug"] }
+      ]
+    },
+    {
+      "name": "nycev_geocache",
+      "columns": [
+        { "name": "address_key", "type": "text primary key" },
+        { "name": "borough", "type": "text" },
+        { "name": "confidence", "type": "real" },
+        { "name": "match_type", "type": "text" },
+        { "name": "fetched_at", "type": "timestamptz not null default now()" }
+      ]
+    },
     {
       "name": "nycev_jobs",
       "columns": [
         { "name": "id", "type": "uuid primary key default uuidv7()" },
         { "name": "kind", "type": "text not null" },
+        { "name": "source_id", "type": "uuid" },
         { "name": "status", "type": "text not null default 'queued'" },
         { "name": "attempts", "type": "integer not null default 0" },
+        { "name": "last_error", "type": "text" },
         { "name": "run_after", "type": "timestamptz not null default now()" },
-        { "name": "claimed_at", "type": "timestamptz" }
-      ]
+        { "name": "claimed_at", "type": "timestamptz" },
+        { "name": "finished_at", "type": "timestamptz" }
+      ],
+      "indexes": [{ "columns": ["status", "run_after"] }]
     },
     {
       "name": "nycev_tick_log",
@@ -22,6 +113,7 @@
     },
     {
       "name": "nycev_spike_events",
+      "seed": true,
       "columns": [
         { "name": "source_event_key", "type": "text not null" },
         { "name": "starts_at_local", "type": "text not null" },
