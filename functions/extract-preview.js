@@ -16,12 +16,13 @@ export default route({
     const q = new URL(request.url).searchParams;
     const slug = q.get("source");
     const chunkIdx = Math.max(0, parseInt(q.get("chunk") || "0", 10) || 0);
+    const size = Math.min(6000, Math.max(800, parseInt(q.get("size") || "0", 10) || 0)) || undefined;
     const src = SOURCES.find((s) => s.slug === slug);
     if (!src || !src.url) return json({ error: "unknown or non-text source", known: SOURCES.filter((s) => s.url).map((s) => s.slug) }, { status: 404 });
     const t0 = Date.now();
     try {
       const { text, bytes, isFeed } = await fetchSourceText(src);
-      const chunks = chunkText(text);
+      const chunks = chunkText(text, size);
       const fetchMs = Date.now() - t0;
       if (chunkIdx >= chunks.length) return json({ ok: true, note: "no such chunk", chunks: chunks.length });
       const out = await extractChunk(ctx, { chunk: chunks[chunkIdx], src });
