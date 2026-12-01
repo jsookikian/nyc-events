@@ -55,6 +55,15 @@ export default route({
       return json({ recurring: rec, failingOneOff: fail });
     }
 
+    if (step === "now") {
+      const t = await scheduleTask(ctx, {
+        title: "Immediate tick (spike)", runOn: new Date(Date.now() + 20 * 1000),
+        requestingObjectId: "spike-now-" + Date.now(), requestType: "tick-now",
+        requestFunction: "tick", requestFunctionParams: {},
+      });
+      return json({ booked: t.runOn, id: t.id });
+    }
+
     if (step === "status") {
       const log = await ctx.db.query(`SELECT at, note FROM nycev_tick_log ORDER BY at DESC LIMIT 20`, []);
       const jobs = await ctx.db.query(`SELECT kind, status, attempts FROM nycev_jobs ORDER BY run_after`, []);
