@@ -111,7 +111,7 @@ export async function extractChunk(ctx, { chunk, src, tz = "America/New_York" })
     `"p":price wording as written or null,"f":true if stated free / false if a price is stated / null,` +
     `"u":the single most relevant \u27e6url\u27e7 for the event or null,"r":recurrence wording like "every third Thursday" or null}. ` +
     `A date without a year means the next occurrence on or after today. Skip navigation, ads, past events and undated items; at most 30. ` +
-    `Answer immediately with only the JSON array: do not analyze, explain or reason out loud.\n\nPAGE TEXT:\n${chunk}`;
+    `Be thorough: include every dated event, including each separate date of a multi-day event. Reply with only the JSON array.\n\nPAGE TEXT:\n${chunk}`;
   const t0 = Date.now();
   const out = await llm(ctx, { system, prompt, maxTokens: 4000 });
   const raw = parseArray(out.text);
