@@ -54,7 +54,9 @@ export default route({
 
     let out;
     try {
-      out = await llm(ctx, { system, prompt, maxTokens: 400 });
+      // The model spends part of the output budget on hidden reasoning (a 400 cap cut the reply at ~190
+      // visible chars), so leave generous headroom; the JSON itself is only a few hundred tokens.
+      out = await llm(ctx, { system, prompt, maxTokens: 2000 });
     } catch (e) {
       const accessOff = e instanceof LlmError && e.status === 403;
       return json({ ok: false, error: accessOff ? "LLM access is off for this space (Model Access)" : String(e?.message ?? e) });
