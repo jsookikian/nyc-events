@@ -27,7 +27,8 @@ async function runJob(ctx, job) {
       return { ok: planRes.ok !== false, summary: JSON.stringify(planRes).slice(0, 600), res: planRes };
     }
     const res = await runIngest(ctx, { slug: src[0].slug });
-    return { ok: res.ok !== false && !res.crashed, summary: JSON.stringify(res).slice(0, 600), res };
+    // Success must be explicit: a result like {error: "..."} has no ok flag and used to count as a success.
+    return { ok: res.ok === true && !res.crashed, summary: JSON.stringify(res).slice(0, 600), res };
   }
   if (job.kind === "classify") {
     const res = await runClassify(ctx, {});
