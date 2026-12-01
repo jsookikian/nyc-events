@@ -24,9 +24,11 @@ export default route({
       if (body.action === "enqueue") {
         if (body.kind === "classify") return json({ ok: true, queued: await enqueue(ctx, "classify", null, new Date()) });
         if (body.kind === "ingest") {
-          const s = await ctx.db.query(`SELECT id FROM nycev_sources WHERE slug = $1`, [String(body.slug || "")]);
+          const s = await ctx.db.query(`SELECT id, extractor FROM nycev_sources WHERE slug = $1`, [String(body.slug || "")]);
           if (!s.length) return json({ ok: false, error: "unknown source" }, { status: 404 });
-          return json({ ok: true, queued: await enqueue(ctx, "ingest", s[0].id, new Date()) });
+          // JSON-LD sources run a one-shot ingest; LLM-text sources run a plan that queues chunk jobs.
+          const kind = s[0].extractor === "jsonld" ? "ingest" : "extract-plan";
+          return json({ ok: true, kind, queued: await enqueue(ctx, kind, s[0].id, new Date()) });
         }
         return json({ ok: false, error: "kind must be ingest or classify" }, { status: 400 });
       }

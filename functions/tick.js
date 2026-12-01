@@ -18,8 +18,14 @@ const MAX_JOBS_PER_TICK = 3;
 
 async function runJob(ctx, job) {
   if (job.kind === "ingest") {
-    const src = await ctx.db.query(`SELECT slug FROM nycev_sources WHERE id = $1`, [job.source_id]);
+    const src = await ctx.db.query(`SELECT slug, extractor FROM nycev_sources WHERE id = $1`, [job.source_id]);
     if (!src.length) throw new Error("source no longer exists");
+    // A queued 'ingest' for an LLM-text source (older jobs, manual queueing) must never run the JSON-LD path,
+    // which would find no events and wrongly flag the source stale. Run its extract plan instead.
+    if (src[0].extractor !== "jsonld") {
+      const planRes = await runExtractPlan(ctx, job);
+      return { ok: planRes.ok !== false, summary: JSON.stringify(planRes).slice(0, 600), res: planRes };
+    }
     const res = await runIngest(ctx, { slug: src[0].slug });
     return { ok: res.ok !== false && !res.crashed, summary: JSON.stringify(res).slice(0, 600), res };
   }
