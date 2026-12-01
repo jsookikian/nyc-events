@@ -1,31 +1,72 @@
 /* {
   "function-description": {
-    "title": "Ingest tick (spike)",
-    "description": "Scheduler callback. Claims one queued job with a single UPDATE ... RETURNING and logs it. PRIVATE and NOT EXPORTED: only the platform scheduler calls it. Booked with params.fail=true it deliberately returns 500 to test failed-run behavior.",
+    "title": "Ingest tick",
+    "description": "Scheduler callback. Reaps stuck jobs, enqueues the daily ingest per source, then runs due jobs from nycev_jobs within a small time budget. PRIVATE and NOT EXPORTED: only the platform scheduler calls it. Always answers 2xx once a failure is recorded in the job row, because a failed scheduler run is never retried.",
     "public": false,
     "exported": false
   }
 } */
 
-import { route, json, readBody } from "../system/serverless";
+import { route, json } from "../system/serverless";
+import { runIngest } from "./lib/ingest-run.js";
+import { runClassify } from "./lib/classify-run.js";
+import { enqueue, reap, dispatch, claim, succeed, fail } from "./lib/queue.js";
+
+const START_NEW_JOB_BEFORE_MS = 3000; // classify takes ~3-4 s; keep the whole tick well under the 10 s budget
+const MAX_JOBS_PER_TICK = 3;
+
+async function runJob(ctx, job) {
+  if (job.kind === "ingest") {
+    const src = await ctx.db.query(`SELECT slug FROM nycev_sources WHERE id = $1`, [job.source_id]);
+    if (!src.length) throw new Error("source no longer exists");
+    const res = await runIngest(ctx, { slug: src[0].slug });
+    return { ok: res.ok !== false && !res.crashed, summary: JSON.stringify(res).slice(0, 600), res };
+  }
+  if (job.kind === "classify") {
+    const res = await runClassify(ctx, {});
+    return { ok: res.ok !== false && !res.crashed, summary: JSON.stringify({ ...res, results: undefined, rawText: undefined }).slice(0, 600), res };
+  }
+  throw new Error(`unknown job kind '${job.kind}'`);
+}
 
 export default route({
   async POST(request, ctx) {
-    const body = await readBody(request);
-    const params = body.params ?? {};
     const t0 = Date.now();
-    const claimed = await ctx.db.query(
-      `UPDATE nycev_jobs SET status = 'running', attempts = attempts + 1, claimed_at = now()
-       WHERE id = (SELECT id FROM nycev_jobs WHERE status = 'queued' AND run_after <= now() ORDER BY run_after LIMIT 1)
-       RETURNING id, kind, attempts`,
-      [],
-    );
-    const job = claimed[0] ?? null;
-    if (job) await ctx.db.query(`UPDATE nycev_jobs SET status = 'done' WHERE id = $1`, [job.id]);
-    await ctx.db.query(`INSERT INTO nycev_tick_log (note) VALUES ($1)`, [
-      `tick fail=${!!params.fail} job=${job ? job.kind + "#" + job.attempts : "none"} ms=${Date.now() - t0} task=${body.task?.id ?? "?"}`,
-    ]);
-    if (params.fail) return json({ error: "deliberate failure" }, { status: 500 });
-    return json({ ok: true, claimed: !!job });
+    const log = [];
+    try {
+      const now = new Date();
+      const reaped = await reap(ctx, now);
+      const dispatched = await dispatch(ctx, now);
+      if (reaped || dispatched) log.push(`reaped=${reaped} dispatched=${dispatched}`);
+
+      for (let i = 0; i < MAX_JOBS_PER_TICK && Date.now() - t0 < START_NEW_JOB_BEFORE_MS; i++) {
+        const job = await claim(ctx, new Date());
+        if (!job) break;
+        try {
+          const out = await runJob(ctx, job);
+          if (out.ok) {
+            await succeed(ctx, job, new Date(), out.summary);
+            if (job.kind === "ingest" || (job.kind === "classify" && Number(out.res.remainingGroups) > 0)) {
+              await enqueue(ctx, "classify", null, new Date());
+            }
+            log.push(`${job.kind}#${job.attempts} ok`);
+          } else {
+            const dead = await fail(ctx, job, new Date(), out.summary);
+            log.push(`${job.kind}#${job.attempts} ${dead ? "FAILED" : "retry"}`);
+          }
+        } catch (e) {
+          const dead = await fail(ctx, job, new Date(), String((e && e.message) || e));
+          log.push(`${job.kind}#${job.attempts} ${dead ? "FAILED" : "retry"}: ${String((e && e.message) || e).slice(0, 120)}`);
+        }
+      }
+      if (!log.length) log.push("idle");
+    } catch (e) {
+      log.push(`tick error: ${String((e && e.message) || e).slice(0, 200)}`);
+    }
+    const note = `${log.join("; ")} ms=${Date.now() - t0}`;
+    try {
+      await ctx.db.query(`INSERT INTO nycev_tick_log (at, note) VALUES ($1, $2)`, [new Date().toISOString(), note]);
+    } catch (_) {}
+    return json({ ok: true, note }); // always 2xx: the outcome is in the job rows
   },
 });

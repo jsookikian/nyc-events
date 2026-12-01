@@ -1,0 +1,36 @@
+<main class="wrap">
+  <header class="top">
+    <h1>Admin</h1>
+    <p class="muted" id="asof">Loading…</p>
+  </header>
+
+  <section>
+    <h2>Sources</h2>
+    <div class="scroll"><table id="sources"><thead><tr>
+      <th>Source</th><th>Status</th><th>Last success</th><th>Rows</th><th>Upcoming</th><th></th>
+    </tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>Needs attention <span class="muted" id="attn-count"></span></h2>
+    <p class="muted">Pending events and links pointing outside the source's allowed hosts. Approve or reject; your decision is never overwritten by a re-scrape.</p>
+    <div class="scroll"><table id="attention"><thead><tr>
+      <th>Event</th><th>When</th><th>Price</th><th>Link</th><th></th>
+    </tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>Jobs</h2>
+    <p class="muted" id="jobs-summary"></p>
+    <div class="actions"><button data-queue="classify">Queue classify</button></div>
+    <div class="scroll"><table id="jobs"><thead><tr>
+      <th>Created</th><th>Kind</th><th>Source</th><th>Status</th><th>Tries</th><th>Result / error</th>
+    </tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>Recent ticks</h2>
+    <ul id="ticks" class="ticks"></ul>
+  </section>
+</main>
+<script src="assets/admin.js"></script>

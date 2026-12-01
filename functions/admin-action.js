@@ -1,0 +1,46 @@
+/* {
+  "function-description": {
+    "title": "Admin actions",
+    "description": "POST JSON. {action:'enqueue', kind:'ingest'|'classify', slug?} queues a job for the next tick; {action:'review', id, decision:'approve'|'reject'} sets an event's status and locks it against re-scrape overwrites.",
+    "public": true,
+    "exported": false
+  }
+} */
+
+import { route, json, readBody } from "../system/serverless";
+import { enqueue } from "./lib/queue.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export default route({
+  async POST(request, ctx) {
+    let body;
+    try {
+      body = await readBody(request);
+    } catch (_) {
+      return json({ ok: false, error: "bad request body" }, { status: 400 });
+    }
+    try {
+      if (body.action === "enqueue") {
+        if (body.kind === "classify") return json({ ok: true, queued: await enqueue(ctx, "classify", null, new Date()) });
+        if (body.kind === "ingest") {
+          const s = await ctx.db.query(`SELECT id FROM nycev_sources WHERE slug = $1`, [String(body.slug || "")]);
+          if (!s.length) return json({ ok: false, error: "unknown source" }, { status: 404 });
+          return json({ ok: true, queued: await enqueue(ctx, "ingest", s[0].id, new Date()) });
+        }
+        return json({ ok: false, error: "kind must be ingest or classify" }, { status: 400 });
+      }
+      if (body.action === "review") {
+        if (!UUID.test(String(body.id || ""))) return json({ ok: false, error: "bad id" }, { status: 400 });
+        if (body.decision !== "approve" && body.decision !== "reject") return json({ ok: false, error: "decision must be approve or reject" }, { status: 400 });
+        const status = body.decision === "approve" ? "published" : "rejected";
+        // reviewed = true locks the row: a re-scrape will never overwrite a human decision.
+        const rows = await ctx.db.query(`UPDATE nycev_events SET status = $2, reviewed = true WHERE id = $1 RETURNING id`, [body.id, status]);
+        return json({ ok: true, updated: rows.length, status });
+      }
+      return json({ ok: false, error: "unknown action" }, { status: 400 });
+    } catch (e) {
+      return json({ ok: false, error: String((e && e.message) || e) }, { status: 500 });
+    }
+  },
+});
