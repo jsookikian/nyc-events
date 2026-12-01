@@ -46,6 +46,10 @@ export default route({
     const seriesTotals = await q(
       `SELECT (SELECT count(*) FROM nycev_series) AS series, (SELECT count(*) FROM nycev_events WHERE series_id IS NULL) AS events_without_series`,
     );
-    return json({ classVersions, seriesSizes, seriesTotals: seriesTotals[0], summaries, external, catSummary, byStatus, byTier, byBorough, byCat, eventsWithoutCategory: noCat[0], duplicateKeys: dupes, pendingSample, priceDist, nulls: nulls[0], srcs, titles, catByEvent, local });
+    const otherSources = await q(
+      `SELECT s.slug, e.title, e.local_date, e.local_time, e.price_tier, e.borough, e.status, e.link_host, e.url, e.extraction_method
+         FROM nycev_events e JOIN nycev_sources s ON s.id = e.source_id WHERE s.slug != 'recess-grove' ORDER BY e.local_date, e.local_time LIMIT 80`,
+    );
+    return json({ otherSources, classVersions, seriesSizes, seriesTotals: seriesTotals[0], summaries, external, catSummary, byStatus, byTier, byBorough, byCat, eventsWithoutCategory: noCat[0], duplicateKeys: dupes, pendingSample, priceDist, nulls: nulls[0], srcs, titles, catByEvent, local });
   },
 });
