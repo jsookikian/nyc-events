@@ -15,7 +15,8 @@ export default route({
     try {
       const [sources, jobs, ticks, byStatus, unclassified, attention, jobCounts] = await Promise.all([
         q(`SELECT s.slug, s.name, s.source_type, s.url, s.enabled, s.stale, s.last_error, s.last_fetched_at, s.last_success_at, s.last_row_count,
-                  (SELECT count(*) FROM nycev_events e WHERE e.source_id = s.id AND e.status = 'published' AND e.local_date >= $1) AS upcoming
+                  (SELECT count(*) FROM nycev_events e WHERE e.source_id = s.id AND e.status = 'published' AND e.local_date >= $1) AS upcoming,
+                  (SELECT count(*) FROM nycev_events e WHERE e.source_id = s.id AND e.missing_since IS NOT NULL AND e.local_date >= $1) AS missing
              FROM nycev_sources s ORDER BY s.name`, [new Date().toISOString().slice(0, 10)]),
         q(`SELECT j.id, j.kind, j.status, j.attempts, j.last_error, j.result, j.created_at, j.run_after, j.finished_at, s.slug
              FROM nycev_jobs j LEFT JOIN nycev_sources s ON s.id = j.source_id

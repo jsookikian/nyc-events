@@ -47,6 +47,7 @@
       cell(tr, when(s.last_success_at));
       cell(tr, s.last_row_count == null ? "–" : s.last_row_count);
       cell(tr, s.upcoming);
+      cell(tr, Number(s.missing) > 0 ? el("span", s.missing, "pill warn") : "0");
       var b = el("button", "Ingest now"); b.dataset.slug = s.slug; b.dataset.kind = "ingest";
       cell(tr, b);
       st.appendChild(tr);

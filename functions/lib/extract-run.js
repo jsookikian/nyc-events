@@ -15,6 +15,11 @@ const BASE_CHUNK_CHARS = 1400; // small on purpose: one model call per job must 
 const MIN_CHARS = 500;
 const HORIZON_DAYS = 90;
 
+// Missing detection (see docs/extract-missing.md). Two completed plan runs at least this far apart must both have
+// missed an event before it is hidden, so a manual re-run an hour after the daily one does not count as a second miss.
+const MIN_PLAN_GAP_MS = 12 * 60 * 60 * 1000;
+const TRACK_MARK = '"missingTrack":1'; // in the result of plan jobs that refreshed fetched_at (see refreshListed)
+
 const sha = (t) => createHash("sha256").update(t).digest("hex").slice(0, 32);
 
 async function loadSource(ctx, id) {
@@ -22,6 +27,60 @@ async function loadSource(ctx, id) {
   if (!rows.length) return null;
   const cfg = SOURCES.find((s) => s.slug === rows[0].slug) || {};
   return { ...rows[0], ...cfg, id: rows[0].id };
+}
+
+// ---- missing detection ---------------------------------------------------------------------------------
+// An llm-text event counts as "seen" when its chunk is still on the page unchanged (the plan refreshes fetched_at
+// for every event whose content_hash is among the current chunk hashes) or when a chunk job re-extracts it.
+// An event whose fetched_at predates BOTH of the last two completed plan runs, with every chunk job of the latest
+// run finished and none failed, has been absent from two consecutive runs and gets missing_since (the feed hides
+// missing_since IS NOT NULL). Nothing is deleted and reviewed rows are never touched.
+const isoOf = (v) => new Date(v).toISOString();
+
+// Plan step 1: refresh events whose chunk is still on the page, and clear missing_since on them.
+export async function refreshListed(ctx, srcId, hashes, planAt) {
+  let n = 0;
+  for (let i = 0; i < hashes.length; i += 40) {
+    const part = hashes.slice(i, i + 40);
+    const res = await ctx.db.query(
+      `UPDATE nycev_events SET fetched_at = $2, missing_since = NULL
+       WHERE source_id = $1 AND extraction_method = 'llm-text' AND reviewed = false
+         AND content_hash IN (${part.map((_, k) => `$${k + 3}`).join(",")}) RETURNING id`,
+      [srcId, planAt, ...part],
+    );
+    n += res.length;
+  }
+  return n;
+}
+
+// Plan step 2: judge the PREVIOUS runs (called before this run queues its own chunk jobs).
+export async function markMissing(ctx, srcId, nowIso) {
+  const plans = await ctx.db.query(
+    `SELECT claimed_at, result FROM nycev_jobs WHERE kind = 'extract-plan' AND source_id = $1 AND status = 'done'
+     ORDER BY claimed_at DESC LIMIT 2`,
+    [srcId],
+  );
+  if (plans.length < 2) return { skipped: "fewer than two completed plan runs" };
+  const [p1, p2] = plans;
+  if (!String(p1.result || "").includes(TRACK_MARK) || !String(p2.result || "").includes(TRACK_MARK)) {
+    return { skipped: "earlier plan runs predate missing tracking" };
+  }
+  const t1 = isoOf(p1.claimed_at);
+  const t2 = isoOf(p2.claimed_at);
+  if (new Date(t1).getTime() - new Date(t2).getTime() < MIN_PLAN_GAP_MS) return { skipped: "last two plan runs too close together" };
+  const open = await ctx.db.query(
+    `SELECT id FROM nycev_jobs WHERE kind = 'extract-chunk' AND source_id = $1
+       AND (status IN ('queued','running') OR (status = 'failed' AND created_at >= $2)) LIMIT 1`,
+    [srcId, t1],
+  );
+  if (open.length) return { skipped: "chunk jobs of the last plan run are unfinished or failed" };
+  const res = await ctx.db.query(
+    `UPDATE nycev_events SET missing_since = $2
+     WHERE source_id = $1 AND extraction_method = 'llm-text' AND reviewed = false AND missing_since IS NULL
+       AND starts_at >= $2 AND fetched_at < $3 RETURNING id`,
+    [srcId, nowIso, t2],
+  );
+  return { marked: res.length };
 }
 
 // ---- plan ---------------------------------------------------------------------------------------------
@@ -37,6 +96,15 @@ export async function runExtractPlan(ctx, job) {
     const chunks = chunkText(text, size);
     const seen = await ctx.db.query(`SELECT chunk_hash FROM nycev_chunks_seen WHERE source_id = $1`, [src.id]);
     const seenSet = new Set(seen.map((r) => r.chunk_hash));
+    let refreshed = null;
+    let missing;
+    try {
+      refreshed = await refreshListed(ctx, src.id, chunks.map(sha), now);
+      missing = await markMissing(ctx, src.id, now);
+    } catch (e) {
+      refreshed = null; // tracking problems never fail the plan; without the marker this run is not used for judging
+      missing = { error: String((e && e.message) || e).slice(0, 120) };
+    }
     let queued = 0;
     for (const c of chunks) {
       const h = sha(c);
@@ -48,7 +116,7 @@ export async function runExtractPlan(ctx, job) {
       `UPDATE nycev_sources SET last_fetched_at = $2, last_success_at = $2, stale = false, last_error = NULL WHERE id = $1`,
       [src.id, now],
     );
-    return { ok: true, chunks: chunks.length, queued, alreadySeen: chunks.length - queued, textChars: text.length, bytes };
+    return { ok: true, ...(refreshed == null ? {} : { missingTrack: 1 }), refreshed, missing, chunks: chunks.length, queued, alreadySeen: chunks.length - queued, textChars: text.length, bytes };
   } catch (e) {
     const msg = String((e && e.message) || e).slice(0, 300);
     await ctx.db.query(`UPDATE nycev_sources SET last_fetched_at = $2, stale = true, last_error = $3 WHERE id = $1`, [src.id, now, msg]);
@@ -92,6 +160,8 @@ export async function runExtractChunkJob(ctx, job) {
     return { ok: false, error: "bad job payload" };
   }
   const { text, hash } = payload;
+  // Halves of a split chunk keep the original chunk's hash on their events, so the plan still sees them as listed.
+  const rootHash = payload.parent || hash;
   if (!text || !hash) return { ok: false, error: "empty chunk payload" };
   const src = await loadSource(ctx, job.source_id);
   if (!src) return { ok: false, error: "source missing" };
@@ -106,7 +176,7 @@ export async function runExtractChunkJob(ctx, job) {
     for (; cut < lines.length - 1 && acc < text.length / 2; cut++) acc += lines[cut].length + 1;
     const halves = [lines.slice(0, cut).join("\n"), lines.slice(cut).join("\n")].filter((h) => h.trim().length > 40);
     if (halves.length === 2) {
-      for (const h of halves) await enqueue(ctx, "extract-chunk", src.id, new Date(), JSON.stringify({ text: h, hash: sha(h) }), false);
+      for (const h of halves) await enqueue(ctx, "extract-chunk", src.id, new Date(), JSON.stringify({ text: h, hash: sha(h), parent: rootHash }), false);
       return { ok: true, split: true, parts: halves.length };
     }
   }
@@ -150,7 +220,7 @@ export async function runExtractChunkJob(ctx, job) {
       src.id, key, start.startsAt.toISOString(), start.localDate, start.localTime, start.allDay, title,
       str(e.recurrence_text, 160), venue, address, geo.borough, geo.confidence,
       price.tier, price.min, price.max, url, host, isExternalLink(host, allowed),
-      statusFor({ startsAt: start.startsAt, url }), "llm-text", hash, runStart, seriesKey(title),
+      statusFor({ startsAt: start.startsAt, url }), "llm-text", rootHash, runStart, seriesKey(title),
     ]);
     cats.set(dedupe, categoriesFor(title, src.default_categories));
   }
