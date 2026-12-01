@@ -60,7 +60,7 @@ export async function claim(ctx, now) {
   const rows = await ctx.db.query(
     `UPDATE nycev_jobs SET status = 'running', attempts = attempts + 1, claimed_at = $1
      WHERE id = (SELECT id FROM nycev_jobs WHERE status = 'queued' AND run_after <= $1 ORDER BY run_after LIMIT 1)
-     RETURNING id, kind, source_id, attempts`,
+     RETURNING id, kind, source_id, attempts, payload, last_error`,
     [iso(now)],
   );
   return rows[0] || null;

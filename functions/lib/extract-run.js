@@ -98,7 +98,8 @@ export async function runExtractChunkJob(ctx, job) {
 
   // Adaptive retry: a chunk that already failed once (typically a model call that outran the time budget)
   // is split in half and the halves are queued as new jobs, instead of retrying the same size.
-  if (job.attempts > 1 && text.length > MIN_CHARS * 2) {
+  // Only when the previous attempt timed out (reaped); other failures retry at the same size.
+  if (job.attempts > 1 && /timed out/i.test(job.last_error || "") && text.length > MIN_CHARS * 2) {
     const lines = text.split("\n");
     let acc = 0;
     let cut = 0;
