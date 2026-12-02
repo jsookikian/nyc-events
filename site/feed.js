@@ -437,9 +437,16 @@
     if (g.occ.length > 1) body.appendChild(seriesBlock(g));
 
     var cats = catLabels(e).slice(0, 4);
-    if (cats.length) {
-      var tags = el("div", null, "f-tags");
-      cats.forEach(function (l) { tags.appendChild(span(l, "f-cat")); });
+    if (cats.length || e.source_name) {
+      var tags = el("ul", null, "f-tags");
+      tags.setAttribute("aria-label", "Source and categories");
+      if (e.source_name) {
+        var si = el("li", null, "f-chipx f-src");
+        si.appendChild(span("Source: ", "sr"));
+        si.appendChild(document.createTextNode(e.source_name));
+        tags.appendChild(si);
+      }
+      cats.forEach(function (l) { tags.appendChild(el("li", l, "f-chipx f-cat")); });
       body.appendChild(tags);
     }
 
