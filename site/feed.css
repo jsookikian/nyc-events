@@ -123,6 +123,25 @@ body { background: var(--f-bg); color: var(--f-fg); }
 @media (prefers-reduced-motion: reduce) { .f-skel, .f-record { animation: none; } .f-switch::after, .f-chip { transition: none; } }
 .f-foot { margin-top: 44px; font: 12px var(--f-mono); color: var(--f-muted); text-align: center; }
 
+/* List / Map tabs and the map view */
+.f-tabs { display: flex; gap: 8px; margin: 0 0 6px; }
+.f-tab { border: 2px solid var(--f-line); background: var(--f-card); color: var(--f-fg); border-radius: 12px 12px 0 0; padding: 8px 20px; min-height: 40px; font: 800 14px var(--f-mono); letter-spacing: .06em; text-transform: uppercase; box-shadow: 2px 2px 0 var(--f-ink); }
+.f-tab[aria-selected="true"] { background: var(--f-fg); color: var(--f-bg); box-shadow: none; }
+.f-mapview { margin-top: 10px; }
+.f-map-box { height: 62vh; min-height: 340px; border: 3px solid var(--f-line); border-radius: 16px; box-shadow: var(--f-shadow); overflow: hidden; background: var(--f-leaf); z-index: 0; }
+.f-pin { display: grid; place-items: center; background: var(--f-mustard); color: #26201a; border: 3px solid var(--f-ink); border-radius: 50%; font: 800 13px var(--f-mono); box-shadow: 2px 2px 0 var(--f-ink); }
+.f-pin.on { background: var(--f-clay); color: #fffaf0; }
+.f-map-detail { margin-top: 14px; }
+.f-map-detail:empty { display: none; }
+.f-map-card { background: var(--f-card); border: 3px solid var(--f-line); border-radius: 16px; box-shadow: var(--f-shadow); padding: 12px 16px; }
+.f-map-card h3 { margin: 0; font: 800 20px/1.2 var(--f-serif); }
+.f-map-card .addr { margin: 2px 0 8px; font: 13px var(--f-mono); color: var(--f-muted); }
+.f-map-card ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.f-map-card li { display: grid; grid-template-columns: 92px 1fr; gap: 10px; font: 14px/1.3 var(--f-serif); }
+.f-map-card li .w { font: 700 12px var(--f-mono); color: var(--f-muted); }
+.f-map-card li a { color: inherit; font-weight: 700; }
+.leaflet-container { font-family: var(--f-serif); }
+
 /* filters side sheet: a native modal <dialog> docked to the right edge (full width on phones) */
 .f-filters .f-count { background: var(--f-clay); color: #fffaf0; border-radius: 999px; min-width: 20px; padding: 0 6px; font: 800 12px/20px var(--f-mono); text-align: center; }
 .f-sheet { margin: 0 0 0 auto; padding: 0; width: min(380px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-left: 3px solid var(--f-line); background: var(--f-bg); color: var(--f-fg); font: 16px/1.5 var(--f-serif); box-shadow: -6px 0 0 rgba(0,0,0,.18); }

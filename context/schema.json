@@ -176,6 +176,14 @@
           "type": "timestamptz"
         },
         {
+          "name": "lat",
+          "type": "real"
+        },
+        {
+          "name": "lng",
+          "type": "real"
+        },
+        {
           "name": "local_date",
           "type": "text not null"
         },
@@ -341,6 +349,14 @@
         {
           "name": "match_type",
           "type": "text"
+        },
+        {
+          "name": "lat",
+          "type": "real"
+        },
+        {
+          "name": "lng",
+          "type": "real"
         },
         {
           "name": "fetched_at",

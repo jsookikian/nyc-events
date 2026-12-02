@@ -112,6 +112,7 @@ export async function runIngest(ctx, { slug, dry = false, force = false }) {
         price.tier, price.min, price.max, url, host, external, status, "jsonld", hash, runStart,
         seriesKey(e.name),
         cleanImageUrl(imageFromJsonLd(e.image), imageHosts),
+        null, lowGeo ? null : geo.lat, lowGeo ? null : geo.lng, // ends_at, lat, lng
       ];
       const dedupeKey = key + "|" + row[2];
       if (cats.has(dedupeKey)) continue; // same event listed twice in one page

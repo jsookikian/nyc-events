@@ -91,7 +91,7 @@ export default route({
       const rows = await ctx.db.query(
         `SELECT e.id, e.title, e.summary,
                 CASE WHEN e.local_date < $2 THEN $2 ELSE e.local_date END AS local_date, e.local_time, e.all_day, e.venue_name, e.address, e.borough,
-                e.price_tier, e.price_min, e.price_max, e.url, e.link_host, e.link_external, e.image_url, e.series_id,
+                e.price_tier, e.price_min, e.price_max, e.lat, e.lng, e.url, e.link_host, e.link_external, e.image_url, e.series_id,
                 s.title AS series_title, src.name AS source_name
            FROM nycev_events e
            JOIN nycev_sources src ON src.id = e.source_id

@@ -14,7 +14,7 @@
   ];
 
   var $ = function (id) { return document.getElementById(id); };
-  var state = { range: "7", from: "", to: "", free: false, more: false, cats: [], exclude: loadExclude(), today: nyToday() };
+  var state = { range: "7", from: "", to: "", free: false, more: false, cats: [], view: (location.hash === "#map" ? "map" : "list"), exclude: loadExclude(), today: nyToday() };
   var data = null;        // last successful response
   var seq = 0;            // guards against out-of-order responses
   var timer = null;
@@ -198,6 +198,102 @@
   $("boroughs-toggle").addEventListener("click", function () { state.more = !state.more; syncControls(); schedule(0); });
   $("clear-interests").addEventListener("click", function () { state.cats = []; renderInterests(); schedule(0); });
 
+  // ---------- list / map views ----------
+  var LEAFLET = "https://unpkg.com/leaflet@1.9.4/dist/";
+  var leafletP = null, map = null, layer = null;
+  function loadLeaflet() {
+    if (window.L) return Promise.resolve(window.L);
+    if (leafletP) return leafletP;
+    leafletP = new Promise(function (resolve, reject) {
+      var l = document.createElement("link");
+      l.rel = "stylesheet"; l.href = LEAFLET + "leaflet.css"; l.crossOrigin = "";
+      l.integrity = "sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=";
+      document.head.appendChild(l);
+      var s = document.createElement("script");
+      s.src = LEAFLET + "leaflet.js"; s.crossOrigin = "";
+      s.integrity = "sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=";
+      s.onload = function () { resolve(window.L); };
+      s.onerror = function () { leafletP = null; reject(new Error("The map library could not be loaded.")); };
+      document.head.appendChild(s);
+    });
+    return leafletP;
+  }
+  function setView(v) {
+    state.view = v;
+    try { history.replaceState(null, "", v === "map" ? "#map" : location.pathname + location.search); } catch (_) {}
+    renderView();
+  }
+  function renderView() {
+    var isMap = state.view === "map";
+    $("tab-list").setAttribute("aria-selected", isMap ? "false" : "true");
+    $("tab-map").setAttribute("aria-selected", isMap ? "true" : "false");
+    $("results").hidden = isMap;
+    $("map-view").hidden = !isMap;
+    if (isMap && data) renderMap();
+  }
+  $("tab-list").addEventListener("click", function () { setView("list"); });
+  $("tab-map").addEventListener("click", function () { setView("map"); });
+
+  function renderMap() {
+    var events = (data && data.events) || [];
+    var located = events.filter(function (e) { return e.lat != null && e.lng != null; });
+    var missing = events.length - located.length;
+    $("map-note").textContent = located.length + (located.length === 1 ? " date" : " dates") + " on the map" +
+      (missing ? " · " + missing + " without a known location (see the list)" : "");
+    loadLeaflet().then(function (L) {
+      if (state.view !== "map") return;
+      if (!map) {
+        map = L.map("map", { scrollWheelZoom: false }).setView([40.73, -73.95], 11);
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          maxZoom: 19, attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors"
+        }).addTo(map);
+        layer = L.layerGroup().addTo(map);
+      }
+      map.invalidateSize();
+      layer.clearLayers();
+      clear($("map-detail"));
+      // one pin per place: events that share coordinates (a venue) are grouped
+      var by = {}, order = [];
+      located.forEach(function (e) {
+        var k = Number(e.lat).toFixed(4) + "," + Number(e.lng).toFixed(4);
+        if (!by[k]) { by[k] = { lat: Number(e.lat), lng: Number(e.lng), ev: [] }; order.push(k); }
+        by[k].ev.push(e);
+      });
+      var pts = [];
+      order.forEach(function (k) {
+        var g = by[k], n = g.ev.length, size = n > 9 ? 40 : 34;
+        var icon = L.divIcon({ className: "", html: '<div class="f-pin" style="width:' + size + 'px;height:' + size + 'px">' + n + "</div>", iconSize: [size, size] });
+        var m = L.marker([g.lat, g.lng], { icon: icon, title: (g.ev[0].venue_name || "Event location") + ", " + n + (n === 1 ? " date" : " dates"), keyboard: true });
+        m.on("click", function () { showPlace(g); });
+        m.addTo(layer);
+        pts.push([g.lat, g.lng]);
+      });
+      if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 15 });
+      else map.setView([40.73, -73.95], 11);
+    }).catch(function (err) {
+      $("map-note").textContent = (err && err.message) || "The map could not be loaded.";
+    });
+  }
+  function showPlace(g) {
+    var box = clear($("map-detail"));
+    var first = g.ev[0];
+    var card = el("div", null, "f-map-card");
+    card.appendChild(el("h3", first.venue_name || "Event location"));
+    if (first.address) card.appendChild(el("p", first.address + (first.borough ? " · " + first.borough : ""), "addr"));
+    var ul = el("ul");
+    g.ev.forEach(function (e) {
+      var li = el("li");
+      li.appendChild(el("span", fmtDay(e.local_date, { weekday: "short", month: "short", day: "numeric" }) + " · " + fmtTime(e), "w"));
+      var a = el("a", e.title);
+      if (!safeHref(a, e.url)) a = el("span", e.title);
+      li.appendChild(a);
+      ul.appendChild(li);
+    });
+    card.appendChild(ul);
+    box.appendChild(card);
+    card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
   // ---------- sources sheet ----------
   var sheet = $("sheet");
   function setExclude(list) { state.exclude = list; saveExclude(); renderSources(); schedule(150); }
@@ -330,6 +426,7 @@
     renderUpdated();
     renderInterests();
     renderSources();
+    renderView();
     var events = data.events || [];
     var groups = groupSeries(events);
     var box = clear($("results"));

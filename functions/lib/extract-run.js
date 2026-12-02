@@ -275,7 +275,8 @@ export async function runExtractChunkJob(ctx, job) {
     if (price.tier === "unlisted" && src.default_price_tier) price.tier = src.default_price_tier;
     const lookup = address || (modelVenue ? `${modelVenue}, New York, NY` : null);
     const geo = await boroughFor(ctx, lookup, geoBudget);
-    if (!address && geo.confidence != null && geo.confidence < 0.7) geo.borough = null; // a name-only match must be a strong one
+    if (!address && geo.confidence != null && geo.confidence < 0.7) { geo.borough = null; geo.lat = null; geo.lng = null; } // a name-only match must be a strong one
+    if (geo.confidence != null && geo.confidence < 0.6) { geo.lat = null; geo.lng = null; } // never pin a weak match on the map
     const host = linkHost(url);
     const baseKey = `${url}#${seriesKey(title)}`;
     const external = isExternalLink(host, allowed);
@@ -289,7 +290,7 @@ export async function runExtractChunkJob(ctx, job) {
         summary, venue, address, geo.borough, geo.confidence,
         price.tier, price.min, price.max, url, host, external,
         statusFor({ startsAt: st.startsAt, url }), method, rootHash, runStart, seriesKey(title), image,
-        ends,
+        ends, geo.lat ?? null, geo.lng ?? null,
       ]);
       cats.set(dedupe, categoriesFor(title, src.default_categories));
       return true;

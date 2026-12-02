@@ -36,9 +36,19 @@
     </fieldset>
   </section>
 
+  <div class="f-tabs" role="tablist" aria-label="View">
+    <button type="button" role="tab" class="f-tab" id="tab-list" aria-controls="results" aria-selected="true">List</button>
+    <button type="button" role="tab" class="f-tab" id="tab-map" aria-controls="map-view" aria-selected="false">Map</button>
+  </div>
+
   <main id="feed" class="f-feed" tabindex="-1" aria-busy="true">
     <p class="f-summary" id="summary" role="status"></p>
     <div id="results"></div>
+    <section id="map-view" class="f-mapview" aria-label="Events on a map" hidden>
+      <p class="f-hint" id="map-note"></p>
+      <div id="map" class="f-map-box" role="region" aria-label="Map of event locations"></div>
+      <div id="map-detail" class="f-map-detail" aria-live="polite"></div>
+    </section>
   </main>
 
   <footer class="f-foot">Listings link back to their sources. Check the source for the latest details.</footer>
