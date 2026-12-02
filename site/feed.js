@@ -360,6 +360,27 @@
     return out;
   }
 
+  // Hotlinked thumbnail: https only, one image per card, small rendered size, removed again if it fails to load.
+  // Squarespace CDN URLs carry a ?format=1500w size hint; ask for a small rendition instead of the full image.
+  function thumbSrc(url) {
+    if (typeof url !== "string" || url.indexOf("https://") !== 0) return null;
+    return url.replace(/^(https:\/\/images\.squarespace-cdn\.com\/[^?#]*\?(?:[^#]*&)?format=)\d+w/, "$1300w");
+  }
+  function thumb(g) {
+    var src = null;
+    for (var i = 0; i < g.occ.length && !src; i++) src = thumbSrc(g.occ[i].image_url);
+    if (!src) return null;
+    var box = el("div", null, "f-thumb");
+    var img = document.createElement("img");
+    img.alt = "";
+    img.width = 96; img.height = 96;
+    img.loading = "lazy"; img.decoding = "async"; img.referrerPolicy = "no-referrer";
+    img.addEventListener("error", function () { if (box.parentNode) box.parentNode.removeChild(box); });
+    img.src = src;
+    box.appendChild(img);
+    return box;
+  }
+
   function card(g) {
     var e = g.occ[0];
     var tier = e.price_tier === "paid" ? "paid" : (e.price_tier === "unlisted" || !e.price_tier) ? "unlisted" : "free";
@@ -368,6 +389,8 @@
     top.appendChild(span(fmtTime(e) + (g.occ.length > 1 ? " · next date" : ""), "f-time"));
     top.appendChild(priceBadge(e));
     c.appendChild(top);
+    var th = thumb(g);
+    if (th) c.appendChild(th);
     c.appendChild(titleNode(g.title, e.url));
 
     var where = [];
