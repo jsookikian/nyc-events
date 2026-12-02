@@ -37,6 +37,55 @@ export function htmlToText(html, baseUrl) {
   return decode(h).replace(/[ \t ]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
 }
 
+// Pair images with event links without spending model time: for each <img>, the enclosing <a> if there is
+// one, otherwise the nearest <a> within a short distance (a card's image usually sits beside its title link).
+// Returns { linkUrl: imageUrl }. Lazy-loaded images keep the real URL in data-src, so that wins over src.
+function pickImgSrc(tag, baseUrl) {
+  const get = (n) => {
+    const m = tag.match(new RegExp(`\\b${n}\\s*=\\s*["']([^"']+)["']`, "i"));
+    return m ? decode(m[1]) : null;
+  };
+  let c = [get("data-src"), get("data-lazy-src"), get("src")].filter(Boolean).find((x) => !/^data:/i.test(x));
+  if (!c) {
+    const ss = get("srcset") || get("data-srcset");
+    if (ss) c = ss.split(",")[0].trim().split(/\s+/)[0];
+  }
+  const u = c ? absolute(c, baseUrl) : null;
+  if (!u || /\.gif(\?|$)/i.test(u) || /(sprite|logo|icon|avatar|pixel|spacer|blank|favicon)/i.test(u)) return null;
+  return u;
+}
+
+export function imageMap(html, baseUrl) {
+  const h = String(html).replace(/<!--[\s\S]*?-->/g, " ").replace(/<(script|style|noscript|svg|head)[\s\S]*?<\/\1>/gi, " ");
+  const anchors = [];
+  const aRe = /<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = aRe.exec(h))) {
+    const url = absolute(decode(m[1]), baseUrl);
+    if (url && url !== baseUrl) anchors.push({ url, start: m.index, end: m.index + m[0].length });
+  }
+  const map = {};
+  const iRe = /<img\b[^>]*>/gi;
+  while ((m = iRe.exec(h))) {
+    const src = pickImgSrc(m[0], baseUrl);
+    if (!src) continue;
+    const pos = m.index;
+    let best = anchors.find((a) => pos >= a.start && pos < a.end);
+    if (!best) {
+      // Skip links that already have a picture, so a card's image does not get claimed by the previous card's
+      // (nearer) link. Assumes the usual layout: image first, then the title link.
+      let d = 900;
+      for (const a of anchors) {
+        if (a.url in map) continue;
+        const dist = pos < a.start ? a.start - pos : pos - a.end;
+        if (dist >= 0 && dist < d) { d = dist; best = a; }
+      }
+    }
+    if (best && !(best.url in map)) map[best.url] = src;
+  }
+  return map;
+}
+
 // RSS/Atom -> text, one block per item, newest first as served.
 export function feedToText(xml, baseUrl, maxItems = 0) {
   let items = [...xml.matchAll(/<(item|entry)\b[\s\S]*?<\/\1>/gi)].map((m) => m[0]);
@@ -61,7 +110,13 @@ export async function fetchSourceText(src) {
   if (!res.ok) throw new Error(`fetch ${res.status}`);
   const body = await res.text();
   const isFeed = src.extractor === "rss-llm" || /^\s*<\?xml|^\s*<rss|^\s*<feed/i.test(body.slice(0, 200));
-  return { text: isFeed ? feedToText(body, src.url, src.max_items || 0) : htmlToText(body, src.url), bytes: body.length, isFeed };
+  return {
+    text: isFeed ? feedToText(body, src.url, src.max_items || 0) : htmlToText(body, src.url),
+    // Images are only paired for HTML listings; a feed post's hero image is not the event's picture.
+    images: isFeed ? {} : imageMap(body, src.url),
+    bytes: body.length,
+    isFeed,
+  };
 }
 
 // Split on line boundaries so an event is rarely cut in half. Feed text is chunked per post, so a new post

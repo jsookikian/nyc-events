@@ -9,6 +9,7 @@ export default [
     enabled: true,
     default_categories: "learning/class",
     allowed_link_hosts: ["recessgrove.com", "book.squareup.com"],
+    allowed_image_hosts: ["squarespace-cdn.com"],
   },
   {
     slug: "the-skint",

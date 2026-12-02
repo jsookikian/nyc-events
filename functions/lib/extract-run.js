@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import SOURCES from "./sources.js";
 import { fetchSourceText, chunkText, extractChunk } from "./text-extract.js";
-import { parseStart, categoriesFor, statusFor, linkHost, seriesKey, isExternalLink } from "./normalize.js";
+import { parseStart, categoriesFor, statusFor, linkHost, seriesKey, isExternalLink, cleanImageUrl } from "./normalize.js";
 import { boroughFor } from "./geo.js";
 import { COLS, writeEvents } from "./write-events.js";
 import { enqueue } from "./queue.js";
@@ -22,8 +22,15 @@ const TRACK_MARK = '"missingTrack":1'; // in the result of plan jobs that refres
 
 // Bump when extraction/validation rules change: it is mixed into every chunk hash, so unchanged pages are
 // re-extracted once under the new rules instead of being skipped as "already seen".
-const EXTRACT_VERSION = "v2";
+const EXTRACT_VERSION = "v3";
 const sha = (t) => createHash("sha256").update(EXTRACT_VERSION + "|" + t).digest("hex").slice(0, 32);
+
+// The image URLs for the event links that appear in this chunk of text (links are marked as \u27e6url\u27e7).
+function imagesFor(text, map) {
+  const out = {};
+  for (const m of String(text).matchAll(/\u27e6([^\u27e7\s]+)\u27e7/g)) if (map[m[1]]) out[m[1]] = map[m[1]];
+  return out;
+}
 
 async function loadSource(ctx, id) {
   const rows = await ctx.db.query(`SELECT * FROM nycev_sources WHERE id = $1`, [id]);
@@ -92,7 +99,7 @@ export async function runExtractPlan(ctx, job) {
   if (!src || src.enabled === false) return { ok: false, error: "source missing or disabled" };
   const now = new Date().toISOString();
   try {
-    const { text, bytes } = await fetchSourceText(src);
+    const { text, bytes, images } = await fetchSourceText(src);
     if (!text || text.length < 200) throw new Error(`page text too short (${(text || "").length} chars)`);
     // A retried plan uses smaller chunks.
     const size = Math.max(MIN_CHARS, Math.floor(BASE_CHUNK_CHARS / Math.max(1, job.attempts)));
@@ -112,7 +119,7 @@ export async function runExtractPlan(ctx, job) {
     for (const c of chunks) {
       const h = sha(c);
       if (seenSet.has(h)) continue;
-      await enqueue(ctx, "extract-chunk", src.id, new Date(), JSON.stringify({ text: c, hash: h }), false);
+      await enqueue(ctx, "extract-chunk", src.id, new Date(), JSON.stringify({ text: c, hash: h, images: imagesFor(c, images || {}) }), false);
       queued++;
     }
     await ctx.db.query(
@@ -179,7 +186,7 @@ export async function runExtractChunkJob(ctx, job) {
     for (; cut < lines.length - 1 && acc < text.length / 2; cut++) acc += lines[cut].length + 1;
     const halves = [lines.slice(0, cut).join("\n"), lines.slice(cut).join("\n")].filter((h) => h.trim().length > 40);
     if (halves.length === 2) {
-      for (const h of halves) await enqueue(ctx, "extract-chunk", src.id, new Date(), JSON.stringify({ text: h, hash: sha(h), parent: rootHash }), false);
+      for (const h of halves) await enqueue(ctx, "extract-chunk", src.id, new Date(), JSON.stringify({ text: h, hash: sha(h), parent: rootHash, images: imagesFor(h, payload.images || {}) }), false);
       return { ok: true, split: true, parts: halves.length };
     }
   }
@@ -210,7 +217,9 @@ export async function runExtractChunkJob(ctx, job) {
     if (start.startsAt.getTime() < Date.now() - 86400000) { dropped.past++; continue; }
     if (start.startsAt.getTime() > horizon) { dropped.far++; continue; }
 
-    const url = cleanUrl(e.url) || src.url;
+    const evUrl = cleanUrl(e.url);
+    const url = evUrl || src.url;
+    const image = evUrl ? cleanImageUrl((payload.images || {})[evUrl], src.allowed_image_hosts || []) : null;
     // The source's default venue/address only applies when the event is plausibly AT that venue. If the model names a
     // different venue (e.g. an off-site event listed on the page), never borrow the source's address: that put a
     // Manhattan event in Brooklyn. Look the named place up instead, and trust it only at high confidence.
@@ -233,7 +242,7 @@ export async function runExtractChunkJob(ctx, job) {
       src.id, key, start.startsAt.toISOString(), start.localDate, start.localTime, start.allDay, title,
       str(e.recurrence_text, 160), venue, address, geo.borough, geo.confidence,
       price.tier, price.min, price.max, url, host, isExternalLink(host, allowed),
-      statusFor({ startsAt: start.startsAt, url }), "llm-text", rootHash, runStart, seriesKey(title),
+      statusFor({ startsAt: start.startsAt, url }), "llm-text", rootHash, runStart, seriesKey(title), image,
     ]);
     cats.set(dedupe, categoriesFor(title, src.default_categories));
   }

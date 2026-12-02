@@ -50,6 +50,10 @@ export default route({
       `SELECT s.slug, e.title, e.local_date, e.local_time, e.price_tier, e.borough, e.status, e.link_host, e.url, e.extraction_method
          FROM nycev_events e JOIN nycev_sources s ON s.id = e.source_id WHERE s.slug != 'recess-grove' ORDER BY e.local_date, e.local_time LIMIT 80`,
     );
-    return json({ otherSources, classVersions, seriesSizes, seriesTotals: seriesTotals[0], summaries, external, catSummary, byStatus, byTier, byBorough, byCat, eventsWithoutCategory: noCat[0], duplicateKeys: dupes, pendingSample, priceDist, nulls: nulls[0], srcs, titles, catByEvent, local });
+    const imageStats = await q(
+      `SELECT s.slug, count(*) AS events, count(e.image_url) AS with_image FROM nycev_events e JOIN nycev_sources s ON s.id = e.source_id GROUP BY s.slug`,
+    );
+    const imageSamples = await q(`SELECT title, image_url FROM nycev_events WHERE image_url IS NOT NULL ORDER BY local_date LIMIT 4`);
+    return json({ imageStats, imageSamples, otherSources, classVersions, seriesSizes, seriesTotals: seriesTotals[0], summaries, external, catSummary, byStatus, byTier, byBorough, byCat, eventsWithoutCategory: noCat[0], duplicateKeys: dupes, pendingSample, priceDist, nulls: nulls[0], srcs, titles, catByEvent, local });
   },
 });

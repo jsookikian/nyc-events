@@ -142,3 +142,35 @@ export function linkHost(url) {
     return null;
   }
 }
+
+// ---- images (hotlinked: we store only the URL, never the bytes) -----------------------------------------
+// schema.org `image` may be a string, an array, or an ImageObject.
+export function imageFromJsonLd(img) {
+  const first = Array.isArray(img) ? img[0] : img;
+  if (!first) return null;
+  if (typeof first === "string") return first;
+  if (typeof first === "object") {
+    if (typeof first.url === "string") return first.url;
+    if (typeof first.contentUrl === "string") return first.contentUrl;
+  }
+  return null;
+}
+
+// Scraped image URLs are untrusted: https only, no credentials, no IP literals or localhost, optional
+// per-source host allowlist, bounded length. Returns a clean URL or null.
+export function cleanImageUrl(u, allowedHosts = []) {
+  if (typeof u !== "string") return null;
+  let x;
+  try {
+    x = new URL(u.trim());
+  } catch (_) {
+    return null;
+  }
+  if (x.protocol !== "https:" || x.username || x.password) return null;
+  const host = x.hostname.toLowerCase();
+  if (host === "localhost" || host.includes(":") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
+  if (allowedHosts.length && !allowedHosts.some((h) => host === h || host.endsWith("." + h))) return null;
+  x.hash = "";
+  const out = x.toString();
+  return out.length <= 1000 ? out : null;
+}

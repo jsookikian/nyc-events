@@ -3,12 +3,12 @@ import { createHash } from "node:crypto";
 const json = (body) => body;
 import { extractJsonLdEvents, eventsPayload } from "./jsonld.js";
 import {
-  parseStart, priceFromOffers, addressOf, categoriesFor, statusFor, describe, linkHost, seriesKey, isExternalLink,
+  parseStart, priceFromOffers, addressOf, categoriesFor, statusFor, describe, linkHost, seriesKey, isExternalLink, imageFromJsonLd, cleanImageUrl,
 } from "./normalize.js";
 import SOURCE_CONFIG from "./sources.js";
 
 // Bump when extraction/normalization rules change so unchanged pages are reprocessed.
-const EXTRACTOR_VERSION = "v3";
+const EXTRACTOR_VERSION = "v4";
 import { boroughFor, LOW_CONFIDENCE } from "./geo.js";
 import { COLS, writeEvents } from "./write-events.js";
 
@@ -44,6 +44,7 @@ export async function runIngest(ctx, { slug, dry = false, force = false }) {
     try { allowedHosts = JSON.parse(src.allowed_link_hosts || "[]"); } catch (_) {}
     const ownHost = linkHost(src.url);
     if (ownHost) allowedHosts.push(ownHost);
+    const imageHosts = (cfg && cfg.allowed_image_hosts) || [];
 
     const fail = async (msg, extra = {}) => {
       await ctx.db.query(
@@ -110,6 +111,7 @@ export async function runIngest(ctx, { slug, dry = false, force = false }) {
         String(e.name).slice(0, 300), summary, venue, addr, geo.borough, geo.confidence,
         price.tier, price.min, price.max, url, host, external, status, "jsonld", hash, runStart,
         seriesKey(e.name),
+        cleanImageUrl(imageFromJsonLd(e.image), imageHosts),
       ];
       const dedupeKey = key + "|" + row[2];
       if (cats.has(dedupeKey)) continue; // same event listed twice in one page

@@ -1,5 +1,5 @@
 {
-  "version": "8",
+  "version": "9",
   "tables": [
     {
       "name": "nycev_sources",
@@ -262,6 +262,10 @@
         {
           "name": "created_at",
           "type": "timestamptz not null default now()"
+        },
+        {
+          "name": "image_url",
+          "type": "text"
         }
       ],
       "indexes": [
