@@ -4,7 +4,7 @@
   // and href is only ever set for http(s) URLs.
 
   var API = "api/feed-data";
-  var MAIN_BOROUGHS = ["Manhattan", "Brooklyn"];
+  var MAIN_BOROUGHS = ["Manhattan", "Brooklyn", "unknown"]; // unknown = borough not listed
   var ALL_BOROUGHS = ["Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island", "unknown"];
   var RANGES = [
     { id: "7", label: "7 days", days: 6 },
@@ -176,7 +176,7 @@
     $("to-input").value = state.to;
     $("free-toggle").setAttribute("aria-pressed", state.free ? "true" : "false");
     $("boroughs-toggle").setAttribute("aria-pressed", state.more ? "true" : "false");
-    $("boroughs-note").textContent = state.more ? "All boroughs, including unknown location" : "Manhattan + Brooklyn";
+    $("boroughs-note").textContent = state.more ? "All boroughs, including not listed" : "Manhattan, Brooklyn + unknown";
   }
 
   $("from-input").addEventListener("change", function (e) {
@@ -388,21 +388,28 @@
     var p = e.local_time.split(":"), h = +p[0], m = p[1] || "00";
     return [(h % 12 || 12) + ":" + m, h < 12 ? "AM" : "PM"];
   }
+  var BOROUGH_RE = /\b(ny|new york|manhattan|brooklyn|queens|bronx|staten island)\b/i;
   function mapsHref(e) {
-    var q = [e.venue_name, e.address, e.address ? "" : e.borough, "New York, NY"].filter(Boolean).join(", ");
+    var q = [e.venue_name, e.address, e.address ? "" : e.borough].filter(Boolean).join(", ");
+    // only add the city when the text does not already say where it is
+    if (!BOROUGH_RE.test(q)) q += ", New York, NY";
     return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q);
   }
-  // Location: venue (bold), street address / borough underneath, and a map link.
+  // Location: venue (bold), street address / borough underneath, and a map link. Unknown pieces are said so.
   function locationBlock(e) {
-    if (!e.venue_name && !e.address && !e.borough) return null;
     var box = el("div", null, "f-where");
     box.appendChild(el("p", "Location", "f-label"));
     var main = e.venue_name || e.address || e.borough;
+    if (!main) {
+      box.appendChild(el("p", "Location not listed", "f-addr"));
+      return box;
+    }
     box.appendChild(el("p", main, "f-venue"));
     var sub = [];
     if (e.venue_name && e.address) sub.push(e.address);
     var addrHasBorough = e.address && e.borough && e.address.toLowerCase().indexOf(e.borough.toLowerCase()) !== -1;
     if (e.borough && main !== e.borough && !addrHasBorough) sub.push(e.borough);
+    if (!e.borough) sub.push("Borough not listed");
     if (sub.length) box.appendChild(el("p", sub.join(" · "), "f-addr"));
     if (e.venue_name || e.address) {
       var m = el("a", "Open in Maps ↗", "f-map");
