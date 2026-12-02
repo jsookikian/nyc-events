@@ -335,6 +335,11 @@
         groups.push({ key: e.id, series: false, title: e.title, occ: [e] });
       }
     });
+    // A series is only "recurring" when more than one of its dates is in this response (i.e. within the
+    // selected range and filters). A lone date is shown as an ordinary event, with its own title.
+    groups.forEach(function (g) {
+      if (g.occ.length < 2) { g.series = false; g.title = g.occ[0].title; }
+    });
     return groups;
   }
 
