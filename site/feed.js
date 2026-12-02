@@ -381,62 +381,94 @@
     return box;
   }
 
+  function fact(label, text) {
+    var row = el("div", null, "f-fact");
+    row.appendChild(el("dt", label));
+    row.appendChild(el("dd", text));
+    return row;
+  }
+  function shortDay(o) { return fmtDay(o.local_date, { weekday: "short", month: "short", day: "numeric" }); }
+
+  // Card anatomy, top to bottom: when + price, title, where/from facts, summary, series dates (if recurring),
+  // interest tags, then one clear action that goes to the source.
   function card(g) {
     var e = g.occ[0];
     var tier = e.price_tier === "paid" ? "paid" : (e.price_tier === "unlisted" || !e.price_tier) ? "unlisted" : "free";
     var c = el("article", null, "f-card t-" + tier);
     var top = el("div", null, "f-card-top");
-    top.appendChild(span(fmtTime(e) + (g.occ.length > 1 ? " · next date" : ""), "f-time"));
+    top.appendChild(span(fmtTime(e), "f-time"));
     top.appendChild(priceBadge(e));
     c.appendChild(top);
     var th = thumb(g);
     if (th) c.appendChild(th);
     c.appendChild(titleNode(g.title, e.url));
 
-    var where = [];
-    if (e.venue_name) where.push(e.venue_name);
-    if (e.borough) where.push(e.borough);
-    var meta = where.join(" · ");
-    if (e.source_name && e.source_name !== e.venue_name) meta += (meta ? " · " : "") + "via " + e.source_name;
-    if (meta) c.appendChild(el("p", meta, "f-meta"));
+    var facts = el("dl", null, "f-facts");
+    var where = [e.venue_name, e.borough].filter(Boolean).join(", ");
+    if (where) facts.appendChild(fact("Where", where));
+    if (e.source_name && e.source_name !== e.venue_name) facts.appendChild(fact("From", e.source_name));
+    if (facts.firstChild) c.appendChild(facts);
     if (e.summary) c.appendChild(el("p", e.summary, "f-summary-text"));
 
-    var tags = el("div", null, "f-tags");
-    if (g.series) tags.appendChild(span("Recurring", "f-badge series"));
-    catLabels(e).slice(0, 4).forEach(function (l) { tags.appendChild(span(l, "f-cat")); });
-    if (e.link_external) {
-      tags.appendChild(span("↗ opens " + (e.link_host || "another site"), "f-ext"));
-    }
-    if (tags.firstChild) c.appendChild(tags);
+    if (g.occ.length > 1) c.appendChild(seriesBlock(g));
 
-    if (g.occ.length > 1) {
-      var more = g.occ.length - 1;
-      var open = !!openSeries[g.key];
-      var btn = el("button", null, "f-more");
-      btn.type = "button";
-      var listId = "dates-" + g.key.replace(/[^a-zA-Z0-9_-]/g, "");
-      btn.setAttribute("aria-controls", listId);
-      var ul = el("ul", null, "f-dates");
-      ul.id = listId;
-      g.occ.forEach(function (o) {
-        var li = el("li");
-        li.appendChild(span(fmtDay(o.local_date, { weekday: "short", month: "short", day: "numeric" }), "d"));
-        li.appendChild(span(fmtTime(o), "t"));
-        var a = el("a", o.title && o.title !== g.title ? o.title : "Details");
-        if (safeHref(a, o.url)) li.appendChild(a);
-        ul.appendChild(li);
-      });
-      function sync() {
-        btn.setAttribute("aria-expanded", open ? "true" : "false");
-        btn.textContent = open ? "Hide dates" : more + (more === 1 ? " more date" : " more dates");
-        ul.hidden = !open;
-      }
-      btn.addEventListener("click", function () { open = !open; openSeries[g.key] = open; sync(); });
-      sync();
-      c.appendChild(btn);
-      c.appendChild(ul);
+    var cats = catLabels(e).slice(0, 4);
+    if (cats.length) {
+      var tags = el("div", null, "f-tags");
+      cats.forEach(function (l) { tags.appendChild(span(l, "f-cat")); });
+      c.appendChild(tags);
     }
+
+    var foot = el("div", null, "f-foot-row");
+    var go = el("a", "Details at " + (e.source_name || "source") + " ↗", "f-go");
+    if (safeHref(go, e.url)) foot.appendChild(go);
+    if (e.link_external) foot.appendChild(span("Heads up: this link leaves the source’s own site (" + (e.link_host || "another site") + ").", "f-ext"));
+    if (foot.firstChild) c.appendChild(foot);
     return c;
+  }
+
+  // Recurring: "Repeats · N dates in range" with the first few dates as chips; expands to every date with its own link.
+  function seriesBlock(g) {
+    var n = g.occ.length;
+    var open = !!openSeries[g.key];
+    var box = el("div", null, "f-series");
+    var listId = "dates-" + String(g.key).replace(/[^a-zA-Z0-9_-]/g, "");
+    box.appendChild(el("p", "Repeats · " + n + " dates in this range", "f-series-label"));
+
+    var pills = el("ul", null, "f-pills");
+    g.occ.slice(0, 3).forEach(function (o) { pills.appendChild(el("li", shortDay(o), "f-pill")); });
+    if (n > 3) pills.appendChild(el("li", "+" + (n - 3) + " more", "f-pill more"));
+    box.appendChild(pills);
+
+    var ul = el("ul", null, "f-dates");
+    ul.id = listId;
+    g.occ.forEach(function (o) {
+      var li = el("li");
+      li.appendChild(span(shortDay(o), "d"));
+      li.appendChild(span(fmtTime(o), "t"));
+      if (o.title && o.title !== g.title) {
+        var a = el("a", o.title);
+        if (safeHref(a, o.url)) li.appendChild(a); else li.appendChild(span(o.title, "t"));
+      } else {
+        var d = el("a", "Details");
+        if (safeHref(d, o.url)) li.appendChild(d);
+      }
+      ul.appendChild(li);
+    });
+    var btn = el("button", null, "f-more");
+    btn.type = "button";
+    btn.setAttribute("aria-controls", listId);
+    function sync() {
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      btn.textContent = open ? "Show fewer dates" : "See all " + n + " dates";
+      ul.hidden = !open;
+      pills.hidden = open;
+    }
+    btn.addEventListener("click", function () { open = !open; openSeries[g.key] = open; sync(); });
+    sync();
+    box.appendChild(btn);
+    box.appendChild(ul);
+    return box;
   }
 
   // ---------- init ----------
