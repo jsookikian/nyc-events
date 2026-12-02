@@ -89,6 +89,9 @@ body { background: var(--f-bg); color: var(--f-fg); }
 .f-cat { font: 12px var(--f-mono); color: var(--f-muted); }
 .f-cat::before { content: "#"; }
 .f-ext { font: 12px var(--f-mono); color: var(--f-muted); }
+.f-thumb { float: right; width: 84px; height: 84px; margin: 6px 0 8px 12px; border: 2px solid var(--f-line); border-radius: 12px; background: var(--f-leaf); overflow: hidden; box-shadow: 2px 2px 0 var(--f-ink); }
+.f-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.f-tags, .f-more, .f-dates { clear: both; }
 .f-more { margin-top: 10px; background: var(--f-fg); color: var(--f-bg); border: 0; border-radius: 8px; padding: 6px 12px; font: 700 13px var(--f-mono); }
 .f-more:hover { background: var(--f-clay); color: #fffaf0; }
 .f-dates { list-style: none; margin: 10px 0 0; padding: 0; border-top: 2px dashed var(--f-line); }
@@ -114,4 +117,5 @@ body { background: var(--f-bg); color: var(--f-fg); }
   .f-head h1 { font-size: 42px; }
   .f-record { width: 84px; height: 84px; }
   .f-card { padding: 16px 22px 18px; }
+  .f-thumb { width: 112px; height: 112px; }
 }

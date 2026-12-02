@@ -83,7 +83,7 @@ export default route({
       const f = buildFilter(opts, true);
       const rows = await ctx.db.query(
         `SELECT e.id, e.title, e.summary, e.local_date, e.local_time, e.all_day, e.venue_name, e.address, e.borough,
-                e.price_tier, e.price_min, e.price_max, e.url, e.link_host, e.link_external, e.series_id,
+                e.price_tier, e.price_min, e.price_max, e.url, e.link_host, e.link_external, e.image_url, e.series_id,
                 s.title AS series_title, src.name AS source_name
            FROM nycev_events e
            JOIN nycev_sources src ON src.id = e.source_id
@@ -107,6 +107,7 @@ export default route({
         for (const r of cp) (byEvent[r.event_id] = byEvent[r.event_id] || []).push(r.category_slug);
       }
       for (const e of events) e.cats = byEvent[e.id] || [];
+      for (const e of events) e.image_url = e.image_url || null;
 
       // 3) category tree with counts for the current date/borough/price filters (ignores the interest
       //    selection itself so the user can still see and add other interests)
