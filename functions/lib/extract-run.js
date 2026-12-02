@@ -20,7 +20,10 @@ const HORIZON_DAYS = 90;
 const MIN_PLAN_GAP_MS = 12 * 60 * 60 * 1000;
 const TRACK_MARK = '"missingTrack":1'; // in the result of plan jobs that refreshed fetched_at (see refreshListed)
 
-const sha = (t) => createHash("sha256").update(t).digest("hex").slice(0, 32);
+// Bump when extraction/validation rules change: it is mixed into every chunk hash, so unchanged pages are
+// re-extracted once under the new rules instead of being skipped as "already seen".
+const EXTRACT_VERSION = "v2";
+const sha = (t) => createHash("sha256").update(EXTRACT_VERSION + "|" + t).digest("hex").slice(0, 32);
 
 async function loadSource(ctx, id) {
   const rows = await ctx.db.query(`SELECT * FROM nycev_sources WHERE id = $1`, [id]);
@@ -208,10 +211,20 @@ export async function runExtractChunkJob(ctx, job) {
     if (start.startsAt.getTime() > horizon) { dropped.far++; continue; }
 
     const url = cleanUrl(e.url) || src.url;
-    const venue = str(e.venue, 200) || (src.venue_hint && src.venue_hint.name) || null;
-    const address = str(e.address, 300) || (src.venue_hint && src.venue_hint.address) || null;
+    // The source's default venue/address only applies when the event is plausibly AT that venue. If the model names a
+    // different venue (e.g. an off-site event listed on the page), never borrow the source's address: that put a
+    // Manhattan event in Brooklyn. Look the named place up instead, and trust it only at high confidence.
+    const hint = src.venue_hint || null;
+    const modelVenue = str(e.venue, 200);
+    const norm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const atHint = !!hint && (!modelVenue || norm(modelVenue).includes(norm(hint.name)) || norm(hint.name).includes(norm(modelVenue)));
+    const venue = modelVenue || (hint && hint.name) || null;
+    const ownAddress = str(e.address, 300);
+    const address = ownAddress || (atHint && hint ? hint.address : null);
     const price = priceFrom(e.free, e.price_text);
-    const geo = await boroughFor(ctx, address, geoBudget);
+    const lookup = address || (modelVenue ? `${modelVenue}, New York, NY` : null);
+    const geo = await boroughFor(ctx, lookup, geoBudget);
+    if (!address && geo.confidence != null && geo.confidence < 0.7) geo.borough = null; // a name-only match must be a strong one
     const host = linkHost(url);
     const key = `${url}#${seriesKey(title)}`.slice(0, 500);
     const dedupe = key + "|" + start.startsAt.toISOString();
