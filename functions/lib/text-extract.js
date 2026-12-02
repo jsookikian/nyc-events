@@ -2,6 +2,7 @@
 // then ask the model for structured events. Everything the model returns is untrusted: callers must
 // validate it (dates, URLs, enums) before anything is written.
 import { llm } from "../../system/serverless";
+import { RECURRENCE_PROMPT_HINT } from "./recurrence.js";
 
 const UA = "nyc-events-personal-aggregator/0.1 (personal project; link-back only)";
 export const CHUNK_CHARS = 4500;
@@ -171,7 +172,8 @@ export async function extractChunk(ctx, { chunk, src, tz = "America/New_York" })
     `List every event that has a concrete calendar date, as a compact JSON array. Short keys: ` +
     `{"t":title,"d":"YYYY-MM-DD","h":"HH:MM" 24h or null,"v":venue name or null,"a":street address or null,` +
     `"p":price wording as written or null,"f":true if stated free / false if a price is stated / null,` +
-    `"u":the single most relevant \u27e6url\u27e7 for the event or null,"r":recurrence wording like "every third Thursday" or null,"x":"YYYY-MM-DD" last date when the item is ONE continuous run longer than 7 days (an exhibition, sale or pop-up), else null}. ` +
+    `"u":the single most relevant \u27e6url\u27e7 for the event or null,"r":recurrence wording like "every third Thursday" or null,"x":"YYYY-MM-DD" last date when the item is ONE continuous run longer than 7 days (an exhibition, sale or pop-up), else null,"rule":recurrence rule object (or list) or null}. ` +
+    `${RECURRENCE_PROMPT_HINT}\n` +
     `For such a continuous run return ONE item only: "d" = its actual start date as the page gives it (it may be before today) and "x" = its last date. ` +
     `Separate dated sessions (classes on different days, weekly meetings, a short multi-day event of 7 days or fewer) stay separate items, one per date. ` +
     `A date without a year means the next occurrence on or after today. Skip navigation, ads, past events and undated items; at most 30. ` +
@@ -181,7 +183,7 @@ export async function extractChunk(ctx, { chunk, src, tz = "America/New_York" })
   const raw = parseArray(out.text);
   // Expand the compact keys back to readable ones; unknown shapes are dropped by the validator later.
   const arr = raw && raw.map((e) => (e && typeof e === "object"
-    ? { title: e.t, date: e.d, time: e.h, venue: e.v, address: e.a, price_text: e.p, free: e.f, url: e.u, recurrence_text: e.r, through: e.x }
+    ? { title: e.t, date: e.d, time: e.h, venue: e.v, address: e.a, price_text: e.p, free: e.f, url: e.u, recurrence_text: e.r, through: e.x, rule: e.rule }
     : null)).filter(Boolean);
   return {
     events: arr || [],

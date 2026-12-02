@@ -445,6 +445,10 @@
         {
           "name": "seen_at",
           "type": "timestamptz not null"
+        },
+        {
+          "name": "has_rule",
+          "type": "boolean not null default false"
         }
       ],
       "indexes": [

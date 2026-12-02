@@ -5,7 +5,8 @@
 // never decides status, borough, series or categories.
 import { createHash } from "node:crypto";
 import SOURCES from "./sources.js";
-import { fetchSourceText, chunkText, extractChunk } from "./text-extract.js";
+import { fetchSourceText, chunkText, extractChunk, todayInTz } from "./text-extract.js";
+import { validateRule, expandRule, ruleKey, describeRule, parseRecurrenceFallback } from "./recurrence.js";
 import { parseStart, categoriesFor, statusFor, linkHost, seriesKey, isExternalLink, cleanImageUrl } from "./normalize.js";
 import { boroughFor } from "./geo.js";
 import { COLS, writeEvents } from "./write-events.js";
@@ -14,6 +15,11 @@ import { enqueue } from "./queue.js";
 const BASE_CHUNK_CHARS = 1400; // small on purpose: one model call per job must stay well inside the 10 s budget
 const MIN_CHARS = 500;
 const HORIZON_DAYS = 90;
+// Recurring series are expanded HORIZON_DAYS ahead at extraction time, and unchanged chunks are never re-extracted,
+// so a chunk that produced a rule is re-queued after this many days to keep the window topped up.
+const RULE_REFRESH_DAYS = 28;
+const MAX_ROWS_PER_EVENT = 30;
+const MAX_ROWS_PER_CHUNK = 120;
 
 // Missing detection (see docs/extract-missing.md). Two completed plan runs at least this far apart must both have
 // missed an event before it is hidden, so a manual re-run an hour after the daily one does not count as a second miss.
@@ -22,7 +28,7 @@ const TRACK_MARK = '"missingTrack":1'; // in the result of plan jobs that refres
 
 // Bump when extraction/validation rules change: it is mixed into every chunk hash, so unchanged pages are
 // re-extracted once under the new rules instead of being skipped as "already seen".
-const EXTRACT_VERSION = "v5";
+const EXTRACT_VERSION = "v6";
 const sha = (t) => createHash("sha256").update(EXTRACT_VERSION + "|" + t).digest("hex").slice(0, 32);
 
 // The image URLs for the event links that appear in this chunk of text (links are marked as \u27e6url\u27e7).
@@ -104,8 +110,10 @@ export async function runExtractPlan(ctx, job) {
     // A retried plan uses smaller chunks.
     const size = Math.max(MIN_CHARS, Math.floor(BASE_CHUNK_CHARS / Math.max(1, job.attempts)));
     const chunks = chunkText(text, size);
-    const seen = await ctx.db.query(`SELECT chunk_hash FROM nycev_chunks_seen WHERE source_id = $1`, [src.id]);
-    const seenSet = new Set(seen.map((r) => r.chunk_hash));
+    const seen = await ctx.db.query(`SELECT chunk_hash, has_rule, seen_at FROM nycev_chunks_seen WHERE source_id = $1`, [src.id]);
+    const staleBefore = Date.now() - RULE_REFRESH_DAYS * 86400000;
+    // Chunks that produced a recurrence rule count as unseen again once they are older than the refresh interval.
+    const seenSet = new Set(seen.filter((r) => !(r.has_rule && new Date(r.seen_at).getTime() < staleBefore)).map((r) => r.chunk_hash));
     let refreshed = null;
     let missing;
     try {
@@ -213,6 +221,8 @@ export async function runExtractChunkJob(ctx, job) {
   const geoBudget = { lookups: 4 };
   const rows = [];
   const cats = new Map();
+  const recBases = new Set(); // dated rows that produced rule-expanded occurrences in this chunk
+  let chunkHasRule = false;
   const dropped = { badTitle: 0, badDate: 0, past: 0, far: 0, dupe: 0 };
 
   for (const e of out.events) {
@@ -226,8 +236,25 @@ export async function runExtractChunkJob(ctx, job) {
     const throughLocal = typeof e.through === "string" && DATE_RE.test(e.through) && e.through > start.localDate ? e.through : null;
     const endsAt = throughLocal ? (parseStart(throughLocal + "T23:59", tz) || {}).startsAt || null : null;
     const stillRunning = !!endsAt && endsAt.getTime() >= Date.now();
-    if (start.startsAt.getTime() < Date.now() - 86400000 && !stillRunning) { dropped.past++; continue; }
-    if (start.startsAt.getTime() > horizon) { dropped.far++; continue; }
+
+    // Recurrence: validated rules (the model's, else a deterministic parse of its wording). Runs never recur.
+    let rules = [];
+    if (!throughLocal) {
+      const rawRules = Array.isArray(e.rule) ? e.rule : e.rule ? [e.rule] : [];
+      rules = rawRules.slice(0, 4).map(validateRule).filter(Boolean);
+      if (!rules.length && e.recurrence_text) rules = parseRecurrenceFallback(e.recurrence_text);
+      // Phase of "every N weeks" is only knowable from the event's own dated row.
+      rules = rules.map((r) => {
+        if (r.kind !== "weekly" || !(r.every > 1) || r.anchor) return r;
+        const wd = new Date(e.date + "T12:00:00Z").getUTCDay();
+        return wd === r.weekday ? validateRule({ ...r, anchor: e.date }) || r : r;
+      });
+    }
+    const hasRules = rules.length > 0;
+    if (!hasRules) {
+      if (start.startsAt.getTime() < Date.now() - 86400000 && !stillRunning) { dropped.past++; continue; }
+      if (start.startsAt.getTime() > horizon) { dropped.far++; continue; }
+    }
 
     const evUrl = cleanUrl(e.url);
     const url = evUrl || src.url;
@@ -250,23 +277,67 @@ export async function runExtractChunkJob(ctx, job) {
     const geo = await boroughFor(ctx, lookup, geoBudget);
     if (!address && geo.confidence != null && geo.confidence < 0.7) geo.borough = null; // a name-only match must be a strong one
     const host = linkHost(url);
-    const key = `${url}#${seriesKey(title)}`.slice(0, 500);
-    const dedupe = key + "|" + start.startsAt.toISOString();
-    if (cats.has(dedupe)) { dropped.dupe++; continue; }
-    rows.push([
-      src.id, key, start.startsAt.toISOString(), start.localDate, start.localTime, start.allDay, title,
-      throughNote(e.through, start.localDate) || str(e.recurrence_text, 160), venue, address, geo.borough, geo.confidence,
-      price.tier, price.min, price.max, url, host, isExternalLink(host, allowed),
-      statusFor({ startsAt: start.startsAt, url }), "llm-text", rootHash, runStart, seriesKey(title), image,
-      stillRunning ? endsAt.toISOString() : null,
-    ]);
-    cats.set(dedupe, categoriesFor(title, src.default_categories));
+    const baseKey = `${url}#${seriesKey(title)}`;
+    const external = isExternalLink(host, allowed);
+
+    const push = (key, st, summary, method, ends) => {
+      key = key.slice(0, 500);
+      const dedupe = key + "|" + st.startsAt.toISOString();
+      if (cats.has(dedupe)) { dropped.dupe++; return false; }
+      rows.push([
+        src.id, key, st.startsAt.toISOString(), st.localDate, st.localTime, st.allDay, title,
+        summary, venue, address, geo.borough, geo.confidence,
+        price.tier, price.min, price.max, url, host, external,
+        statusFor({ startsAt: st.startsAt, url }), method, rootHash, runStart, seriesKey(title), image,
+        ends,
+      ]);
+      cats.set(dedupe, categoriesFor(title, src.default_categories));
+      return true;
+    };
+
+    const expandedDates = new Set();
+    if (hasRules) {
+      chunkHasRule = true;
+      recBases.add(baseKey);
+      const from = todayInTz(tz);
+      const to = new Date(Date.parse(from + "T12:00:00Z") + HORIZON_DAYS * 86400000).toISOString().slice(0, 10);
+      let made = 0;
+      for (const rule of rules) {
+        for (const occ of expandRule(rule, from, to, tz)) {
+          if (made >= MAX_ROWS_PER_EVENT || rows.length >= MAX_ROWS_PER_CHUNK) break;
+          const st = parseStart(occ.localTime ? `${occ.localDate}T${occ.localTime}` : occ.localDate, tz);
+          if (!st) continue;
+          if (st.startsAt.getTime() < Date.now() - 86400000) { dropped.past++; continue; }
+          if (st.startsAt.getTime() > horizon) { dropped.far++; continue; }
+          expandedDates.add(occ.localDate);
+          if (push(`${baseKey}#rec:${ruleKey(rule)}`, st, describeRule(rule) || str(e.recurrence_text, 160), "llm-rule", null)) made++;
+        }
+      }
+    }
+    // The model's own dated row is the same occurrence when it lands on an expanded date; otherwise keep it (a one-off).
+    if (expandedDates.has(start.localDate)) continue;
+    if (hasRules) {
+      if (start.startsAt.getTime() < Date.now() - 86400000) { dropped.past++; continue; }
+      if (start.startsAt.getTime() > horizon) { dropped.far++; continue; }
+    }
+    push(baseKey, start, throughNote(e.through, start.localDate) || str(e.recurrence_text, 160), "llm-text", stillRunning ? endsAt.toISOString() : null);
   }
 
   if (rows.length) await writeEvents(ctx, src, rows, cats, runStart);
+  // Replace stale generated rows (a changed rule or time yields a new key/starts_at, so the old rows would linger):
+  // hide future llm-rule rows of this series that this extraction no longer produced. Reviewed rows are never touched.
+  for (const base of recBases) {
+    await ctx.db.query(
+      `UPDATE nycev_events SET missing_since = $2
+       WHERE source_id = $1 AND extraction_method = 'llm-rule' AND source_event_key LIKE $3 ESCAPE '\\'
+         AND starts_at >= $2 AND fetched_at < $2 AND missing_since IS NULL AND reviewed = false`,
+      [src.id, runStart, base.replace(/[\\%_]/g, "\\$&") + "#rec:%"],
+    );
+  }
   await ctx.db.query(
-    `INSERT INTO nycev_chunks_seen (source_id, chunk_hash, seen_at) VALUES ($1, $2, $3) ON CONFLICT (source_id, chunk_hash) DO NOTHING`,
-    [src.id, hash, runStart],
+    `INSERT INTO nycev_chunks_seen (source_id, chunk_hash, seen_at, has_rule) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (source_id, chunk_hash) DO UPDATE SET seen_at = excluded.seen_at, has_rule = excluded.has_rule`,
+    [src.id, hash, runStart, chunkHasRule],
   );
   await ctx.db.query(`UPDATE nycev_sources SET last_success_at = $2, stale = false, last_error = NULL WHERE id = $1`, [src.id, runStart]);
   return { ok: true, extracted: out.events.length, written: rows.length, dropped, llm_ms: out.ms, costUsd: out.costUsd };
