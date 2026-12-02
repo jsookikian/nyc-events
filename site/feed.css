@@ -74,9 +74,10 @@ body { background: var(--f-bg); color: var(--f-fg); }
 .t-free .f-rail { background: var(--f-green); color: var(--f-green-fg); }
 .t-paid .f-rail { background: var(--f-clay); color: #fffaf0; }
 .t-unlisted .f-rail { background: var(--f-mustard); color: #26201a; }
-.f-time { margin: 0; line-height: 1; }
-.f-time .big { display: block; font: 800 24px/1 var(--f-mono); letter-spacing: -.03em; }
-.f-time .ap { display: block; margin-top: 3px; font: 700 12px var(--f-mono); letter-spacing: .12em; }
+.f-when { margin: 0; line-height: 1.1; }
+.f-when .wd { display: block; font: 700 11px var(--f-mono); letter-spacing: .14em; text-transform: uppercase; }
+.f-when .md { display: block; font: 800 26px/1.1 var(--f-mono); letter-spacing: -.03em; }
+.f-when .tm { display: block; margin-top: 4px; font: 700 12px/1.2 var(--f-mono); }
 .f-rail .f-badge { white-space: normal; text-align: center; background: var(--f-card); color: var(--f-fg); border-style: solid; line-height: 1.25; }
 .f-body { min-width: 0; padding: 12px 14px 14px; }
 .f-title { margin: 4px 0 0; font: 800 21px/1.2 var(--f-serif); letter-spacing: -.01em; overflow-wrap: anywhere; }
@@ -103,24 +104,13 @@ body { background: var(--f-bg); color: var(--f-fg); }
 .f-ext { font: 12px var(--f-mono); color: var(--f-muted); }
 .f-thumb { width: 100%; aspect-ratio: 1; border: 2px solid var(--f-line); border-radius: 10px; background: var(--f-leaf); overflow: hidden; }
 .f-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.f-tags, .f-more, .f-dates { clear: both; }
 .f-tags { margin-top: 12px; }
-.f-series { clear: both; margin-top: 12px; padding: 10px 12px; background: var(--f-bg); border: 2px dashed var(--f-line); border-radius: 12px; }
-.f-series-label { margin: 0 0 8px; font: 800 12px var(--f-mono); text-transform: uppercase; letter-spacing: .08em; }
-.f-pills { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.f-pill { font: 700 12px var(--f-mono); padding: 4px 9px; background: var(--f-pink); color: var(--f-fg); border: 2px solid var(--f-line); border-radius: 999px; }
-.f-pill.more { background: transparent; border-style: dashed; }
+.f-also { margin: 2px 0 0; font: 12px/1.5 var(--f-mono); color: var(--f-muted); overflow-wrap: anywhere; }
+.f-also a { color: inherit; text-decoration: underline dotted; }
+.f-also-btn { background: none; border: 0; padding: 0 2px; font: 700 12px var(--f-mono); color: var(--f-fg); text-decoration: underline; cursor: pointer; }
 .f-foot-row { clear: both; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px; }
 .f-go { display: inline-block; background: var(--f-green); color: var(--f-green-fg); border: 2px solid var(--f-line); border-radius: 10px; padding: 8px 14px; font: 800 14px var(--f-mono); text-decoration: none; box-shadow: 2px 2px 0 var(--f-ink); }
 .f-go:hover { background: var(--f-mustard); color: #26201a; }
-.f-more { margin-top: 10px; background: var(--f-fg); color: var(--f-bg); border: 0; border-radius: 8px; padding: 6px 12px; font: 700 13px var(--f-mono); }
-.f-more:hover { background: var(--f-clay); color: #fffaf0; }
-.f-dates { list-style: none; margin: 10px 0 0; padding: 0; border-top: 2px dashed var(--f-line); }
-.f-dates li { display: flex; gap: 12px; padding: 7px 0; border-bottom: 1px dashed var(--f-muted); font-size: 15px; flex-wrap: wrap; }
-.f-dates li:last-child { border-bottom: 0; }
-.f-dates .d { min-width: 104px; font: 700 13px var(--f-mono); }
-.f-dates a { color: inherit; overflow-wrap: anywhere; }
-.f-dates .t { font: 13px var(--f-mono); color: var(--f-muted); }
 
 .f-state { text-align: center; background: var(--f-mustard); color: #26201a; border: 3px solid var(--f-line); border-radius: 18px; padding: 32px 20px; margin-top: 14px; box-shadow: var(--f-shadow); }
 .f-state h2 { margin: 0 0 6px; font: 800 24px var(--f-serif); }
@@ -140,5 +130,5 @@ body { background: var(--f-bg); color: var(--f-fg); }
   .f-card { grid-template-columns: 124px 1fr; }
   .f-rail { padding: 16px 12px; }
   .f-body { padding: 16px 22px 18px; }
-  .f-time .big { font-size: 28px; }
+  .f-when .md { font-size: 30px; }
 }

@@ -4,7 +4,7 @@
   // and href is only ever set for http(s) URLs.
 
   var API = "api/feed-data";
-  var MAIN_BOROUGHS = ["Manhattan", "Brooklyn"];
+  var MAIN_BOROUGHS = ["Manhattan", "Brooklyn", "unknown"]; // unknown = borough not listed
   var ALL_BOROUGHS = ["Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island", "unknown"];
   var RANGES = [
     { id: "7", label: "7 days", days: 6 },
@@ -176,7 +176,7 @@
     $("to-input").value = state.to;
     $("free-toggle").setAttribute("aria-pressed", state.free ? "true" : "false");
     $("boroughs-toggle").setAttribute("aria-pressed", state.more ? "true" : "false");
-    $("boroughs-note").textContent = state.more ? "All boroughs, including unknown location" : "Manhattan + Brooklyn";
+    $("boroughs-note").textContent = state.more ? "All boroughs, including not listed" : "Manhattan, Brooklyn + unknown";
   }
 
   $("from-input").addEventListener("change", function (e) {
@@ -382,27 +382,39 @@
   }
 
   function shortDay(o) { return fmtDay(o.local_date, { weekday: "short", month: "short", day: "numeric" }); }
-  function timeParts(e) {
-    if (e.all_day) return ["All", "day"];
-    if (!e.local_time) return ["Time", "TBA"];
+  function md(ymd) { var p = ymd.split("-"); return (+p[1]) + "/" + (+p[2]); }
+  function dayNum(ymd) { var p = ymd.split("-"); return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000); }
+  function timeLabel(e) {
+    if (e.all_day) return "All day";
+    if (!e.local_time) return "Time TBA";
     var p = e.local_time.split(":"), h = +p[0], m = p[1] || "00";
-    return [(h % 12 || 12) + ":" + m, h < 12 ? "AM" : "PM"];
+    return (h % 12 || 12) + (m === "00" ? "" : ":" + m) + " " + (h < 12 ? "AM" : "PM");
   }
+  function timeShort(e) { return timeLabel(e).replace(" ", "").toLowerCase(); }
+  function timeDiffers(o, first) { return !!o.all_day !== !!first.all_day || (o.local_time || null) !== (first.local_time || null); }
+
+  var BOROUGH_RE = /\b(ny|new york|manhattan|brooklyn|queens|bronx|staten island)\b/i;
   function mapsHref(e) {
-    var q = [e.venue_name, e.address, e.address ? "" : e.borough, "New York, NY"].filter(Boolean).join(", ");
+    var q = [e.venue_name, e.address, e.address ? "" : e.borough].filter(Boolean).join(", ");
+    // only add the city when the text does not already say where it is
+    if (!BOROUGH_RE.test(q)) q += ", New York, NY";
     return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q);
   }
-  // Location: venue (bold), street address / borough underneath, and a map link.
+  // Location: venue (bold), street address / borough underneath, and a map link. Unknown pieces are said so.
   function locationBlock(e) {
-    if (!e.venue_name && !e.address && !e.borough) return null;
     var box = el("div", null, "f-where");
     box.appendChild(el("p", "Location", "f-label"));
     var main = e.venue_name || e.address || e.borough;
+    if (!main) {
+      box.appendChild(el("p", "Location not listed", "f-addr"));
+      return box;
+    }
     box.appendChild(el("p", main, "f-venue"));
     var sub = [];
     if (e.venue_name && e.address) sub.push(e.address);
     var addrHasBorough = e.address && e.borough && e.address.toLowerCase().indexOf(e.borough.toLowerCase()) !== -1;
     if (e.borough && main !== e.borough && !addrHasBorough) sub.push(e.borough);
+    if (!e.borough) sub.push("Borough not listed");
     if (sub.length) box.appendChild(el("p", sub.join(" · "), "f-addr"));
     if (e.venue_name || e.address) {
       var m = el("a", "Open in Maps ↗", "f-map");
@@ -419,11 +431,11 @@
     var c = el("article", null, "f-card t-" + tier);
 
     var rail = el("div", null, "f-rail");
-    var tp = timeParts(e);
-    var time = el("p", null, "f-time");
-    time.appendChild(span(tp[0], "big"));
-    time.appendChild(span(tp[1], "ap"));
-    rail.appendChild(time);
+    var when = el("p", null, "f-when");
+    when.appendChild(span(fmtDay(e.local_date, { weekday: "short" }), "wd"));
+    when.appendChild(span(md(e.local_date), "md"));
+    when.appendChild(span(timeLabel(e), "tm"));
+    rail.appendChild(when);
     rail.appendChild(priceBadge(e));
     var th = thumb(g);
     if (th) rail.appendChild(th);
@@ -431,10 +443,10 @@
 
     var body = el("div", null, "f-body");
     body.appendChild(titleNode(g.title, e.url));
+    if (g.occ.length > 1) body.appendChild(alsoLine(g));
     if (e.summary) body.appendChild(el("p", e.summary, "f-summary-text"));
     var loc = locationBlock(e);
     if (loc) body.appendChild(loc);
-    if (g.occ.length > 1) body.appendChild(seriesBlock(g));
 
     var cats = catLabels(e).slice(0, 4);
     if (cats.length || e.source_name) {
@@ -459,48 +471,68 @@
     return c;
   }
 
-  // Recurring: "Repeats · N dates in range" with the first few dates as chips; expands to every date with its own link.
-  function seriesBlock(g) {
-    var n = g.occ.length;
-    var open = !!openSeries[g.key];
-    var box = el("div", null, "f-series");
-    var listId = "dates-" + String(g.key).replace(/[^a-zA-Z0-9_-]/g, "");
-    box.appendChild(el("p", "Repeats · " + n + " dates in this range", "f-series-label"));
-
-    var pills = el("ul", null, "f-pills");
-    g.occ.slice(0, 3).forEach(function (o) { pills.appendChild(el("li", shortDay(o), "f-pill")); });
-    if (n > 3) pills.appendChild(el("li", "+" + (n - 3) + " more", "f-pill more"));
-    box.appendChild(pills);
-
-    var ul = el("ul", null, "f-dates");
-    ul.id = listId;
-    g.occ.forEach(function (o) {
-      var li = el("li");
-      li.appendChild(span(shortDay(o), "d"));
-      li.appendChild(span(fmtTime(o), "t"));
-      if (o.title && o.title !== g.title) {
-        var a = el("a", o.title);
-        if (safeHref(a, o.url)) li.appendChild(a); else li.appendChild(span(o.title, "t"));
-      } else {
-        var d = el("a", "Details");
-        if (safeHref(d, o.url)) li.appendChild(d);
-      }
-      ul.appendChild(li);
-    });
-    var btn = el("button", null, "f-more");
-    btn.type = "button";
-    btn.setAttribute("aria-controls", listId);
-    function sync() {
-      btn.setAttribute("aria-expanded", open ? "true" : "false");
-      btn.textContent = open ? "Show fewer dates" : "See all " + n + " dates";
-      ul.hidden = !open;
-      pills.hidden = open;
+  // Other dates of a series as one quiet line: "Also daily through 12/6", "Also Wednesdays: 12/9 · 12/16 · 12/23",
+  // or "Also 12/3 · 12/4 (9pm) · 12/8–12/12". Dates come from the occurrences already in the response.
+  var ALSO_MAX = 5, ALSO_SHOWN = 4;
+  function alsoTokens(g) {
+    var occ = g.occ, first = occ[0], n = occ.length;
+    var sameTime = occ.every(function (o) { return !timeDiffers(o, first); });
+    var gaps = [];
+    for (var i = 1; i < n; i++) gaps.push(dayNum(occ[i].local_date) - dayNum(occ[i - 1].local_date));
+    var uniform = gaps.every(function (x) { return x === gaps[0]; });
+    if (n >= 3 && sameTime && uniform && gaps[0] === 1) {
+      return { lead: "Also daily through", tokens: [{ text: md(occ[n - 1].local_date) }], fixed: true };
     }
-    btn.addEventListener("click", function () { open = !open; openSeries[g.key] = open; sync(); });
-    sync();
-    box.appendChild(btn);
-    box.appendChild(ul);
-    return box;
+    var lead = "Also";
+    if (n >= 3 && sameTime && uniform && gaps[0] === 7) lead = "Also " + fmtDay(first.local_date, { weekday: "long" }) + "s:";
+    var others = occ.slice(1), tokens = [];
+    for (var j = 0; j < others.length; j++) {
+      // a run of 3+ consecutive days at the first date's time collapses to "a–b"
+      var k = j;
+      while (k + 1 < others.length && !timeDiffers(others[j], first) && !timeDiffers(others[k + 1], first) &&
+             dayNum(others[k + 1].local_date) - dayNum(others[k].local_date) === 1) k++;
+      if (k - j >= 2) { tokens.push({ text: md(others[j].local_date) + "–" + md(others[k].local_date) }); j = k; continue; }
+      var o = others[j];
+      var t = md(o.local_date) + (timeDiffers(o, first) ? " (" + timeShort(o) + ")" : "");
+      tokens.push({ text: t, url: o.url && o.url !== first.url ? o.url : null });
+    }
+    return { lead: lead, tokens: tokens, fixed: false };
+  }
+
+  function alsoLine(g) {
+    var info = alsoTokens(g);
+    var p = el("p", null, "f-also");
+    var text = el("span");
+    p.appendChild(text);
+    var collapsible = !info.fixed && info.tokens.length > ALSO_MAX;
+    var open = !!openSeries[g.key];
+    var btn = null;
+    if (collapsible) {
+      btn = el("button", null, "f-also-btn");
+      btn.type = "button";
+      btn.addEventListener("click", function () { open = !open; openSeries[g.key] = open; draw(); });
+      p.appendChild(btn);
+    }
+    function draw() {
+      clear(text);
+      text.appendChild(document.createTextNode(info.lead + " "));
+      var shown = collapsible && !open ? info.tokens.slice(0, ALSO_SHOWN) : info.tokens;
+      shown.forEach(function (t, i) {
+        if (i) text.appendChild(document.createTextNode(" · "));
+        var a = null;
+        if (t.url) { a = el("a", t.text); if (!safeHref(a, t.url)) a = null; }
+        text.appendChild(a || document.createTextNode(t.text));
+      });
+      if (btn) {
+        var hidden = info.tokens.length - ALSO_SHOWN;
+        btn.textContent = open ? "show less" : "+" + hidden + " more";
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+        btn.setAttribute("aria-label", open ? "Show fewer dates" : "Show " + hidden + " more dates");
+        text.appendChild(document.createTextNode(" "));
+      }
+    }
+    draw();
+    return p;
   }
 
   // ---------- init ----------
