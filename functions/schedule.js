@@ -30,11 +30,13 @@ export default route({
         // One-off tick in ~20 s, for testing or an on-demand run; the recurring schedule is unaffected.
         // ?n=5 books five ticks 30 s apart (chunk jobs run one per tick, so a test needs several).
         const n = Math.min(12, Math.max(1, parseInt(new URL(request.url).searchParams.get("n") || "1", 10) || 1));
+        // ?gap=<8..60> seconds between ticks (default 30). Claims are atomic, so closely spaced ticks just work in parallel.
+        const gap = Math.min(60, Math.max(8, parseInt(new URL(request.url).searchParams.get("gap") || "30", 10) || 30));
         const booked = [];
         for (let i = 0; i < n; i++) {
           const t = await scheduleTask(ctx, {
             title: "NYC events tick (on demand)",
-            runOn: new Date(Date.now() + 20 * 1000 + i * 30 * 1000),
+            runOn: new Date(Date.now() + 20 * 1000 + i * gap * 1000),
             requestingObjectId: "ingest-tick-now-" + Date.now() + "-" + i,
             requestType: "tick-now",
             requestFunction: "tick",
