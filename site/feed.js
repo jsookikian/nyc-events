@@ -381,49 +381,74 @@
     return box;
   }
 
-  function fact(label, text) {
-    var row = el("div", null, "f-fact");
-    row.appendChild(el("dt", label));
-    row.appendChild(el("dd", text));
-    return row;
-  }
   function shortDay(o) { return fmtDay(o.local_date, { weekday: "short", month: "short", day: "numeric" }); }
+  function timeParts(e) {
+    if (e.all_day) return ["All", "day"];
+    if (!e.local_time) return ["Time", "TBA"];
+    var p = e.local_time.split(":"), h = +p[0], m = p[1] || "00";
+    return [(h % 12 || 12) + ":" + m, h < 12 ? "AM" : "PM"];
+  }
+  function mapsHref(e) {
+    var q = [e.venue_name, e.address, e.address ? "" : e.borough, "New York, NY"].filter(Boolean).join(", ");
+    return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q);
+  }
+  // Location: venue (bold), street address / borough underneath, and a map link.
+  function locationBlock(e) {
+    if (!e.venue_name && !e.address && !e.borough) return null;
+    var box = el("div", null, "f-where");
+    box.appendChild(el("p", "Location", "f-label"));
+    var main = e.venue_name || e.address || e.borough;
+    box.appendChild(el("p", main, "f-venue"));
+    var sub = [];
+    if (e.venue_name && e.address) sub.push(e.address);
+    var addrHasBorough = e.address && e.borough && e.address.toLowerCase().indexOf(e.borough.toLowerCase()) !== -1;
+    if (e.borough && main !== e.borough && !addrHasBorough) sub.push(e.borough);
+    if (sub.length) box.appendChild(el("p", sub.join(" · "), "f-addr"));
+    if (e.venue_name || e.address) {
+      var m = el("a", "Open in Maps ↗", "f-map");
+      m.href = mapsHref(e); m.target = "_blank"; m.rel = "noopener noreferrer";
+      box.appendChild(m);
+    }
+    return box;
+  }
 
-  // Card anatomy, top to bottom: when + price, title, where/from facts, summary, series dates (if recurring),
-  // interest tags, then one clear action that goes to the source.
+  // Card = a colour-coded rail with the glanceable facts (time, price, photo) + a body with what/where/links.
   function card(g) {
     var e = g.occ[0];
     var tier = e.price_tier === "paid" ? "paid" : (e.price_tier === "unlisted" || !e.price_tier) ? "unlisted" : "free";
     var c = el("article", null, "f-card t-" + tier);
-    var top = el("div", null, "f-card-top");
-    top.appendChild(span(fmtTime(e), "f-time"));
-    top.appendChild(priceBadge(e));
-    c.appendChild(top);
+
+    var rail = el("div", null, "f-rail");
+    var tp = timeParts(e);
+    var time = el("p", null, "f-time");
+    time.appendChild(span(tp[0], "big"));
+    time.appendChild(span(tp[1], "ap"));
+    rail.appendChild(time);
+    rail.appendChild(priceBadge(e));
     var th = thumb(g);
-    if (th) c.appendChild(th);
-    c.appendChild(titleNode(g.title, e.url));
+    if (th) rail.appendChild(th);
+    c.appendChild(rail);
 
-    var facts = el("dl", null, "f-facts");
-    var where = [e.venue_name, e.borough].filter(Boolean).join(", ");
-    if (where) facts.appendChild(fact("Where", where));
-    if (e.source_name && e.source_name !== e.venue_name) facts.appendChild(fact("From", e.source_name));
-    if (facts.firstChild) c.appendChild(facts);
-    if (e.summary) c.appendChild(el("p", e.summary, "f-summary-text"));
-
-    if (g.occ.length > 1) c.appendChild(seriesBlock(g));
+    var body = el("div", null, "f-body");
+    body.appendChild(titleNode(g.title, e.url));
+    if (e.summary) body.appendChild(el("p", e.summary, "f-summary-text"));
+    var loc = locationBlock(e);
+    if (loc) body.appendChild(loc);
+    if (g.occ.length > 1) body.appendChild(seriesBlock(g));
 
     var cats = catLabels(e).slice(0, 4);
     if (cats.length) {
       var tags = el("div", null, "f-tags");
       cats.forEach(function (l) { tags.appendChild(span(l, "f-cat")); });
-      c.appendChild(tags);
+      body.appendChild(tags);
     }
 
     var foot = el("div", null, "f-foot-row");
     var go = el("a", "Details at " + (e.source_name || "source") + " ↗", "f-go");
     if (safeHref(go, e.url)) foot.appendChild(go);
     if (e.link_external) foot.appendChild(span("Heads up: this link leaves the source’s own site (" + (e.link_host || "another site") + ").", "f-ext"));
-    if (foot.firstChild) c.appendChild(foot);
+    if (foot.firstChild) body.appendChild(foot);
+    c.appendChild(body);
     return c;
   }
 
