@@ -171,7 +171,9 @@ export async function extractChunk(ctx, { chunk, src, tz = "America/New_York" })
     `List every event that has a concrete calendar date, as a compact JSON array. Short keys: ` +
     `{"t":title,"d":"YYYY-MM-DD","h":"HH:MM" 24h or null,"v":venue name or null,"a":street address or null,` +
     `"p":price wording as written or null,"f":true if stated free / false if a price is stated / null,` +
-    `"u":the single most relevant \u27e6url\u27e7 for the event or null,"r":recurrence wording like "every third Thursday" or null}. ` +
+    `"u":the single most relevant \u27e6url\u27e7 for the event or null,"r":recurrence wording like "every third Thursday" or null,"x":"YYYY-MM-DD" last date when the item is ONE continuous run longer than 7 days (an exhibition, sale or pop-up), else null}. ` +
+    `For such a continuous run return ONE item only: "d" = the first date on or after today (the start, or today if it already began) and "x" = its last date. ` +
+    `Separate dated sessions (classes on different days, weekly meetings, a short multi-day event of 7 days or fewer) stay separate items, one per date. ` +
     `A date without a year means the next occurrence on or after today. Skip navigation, ads, past events and undated items; at most 30. ` +
     `Be thorough: include every dated event, including each separate date of a multi-day event. Reply with only the JSON array.\n\nPAGE TEXT:\n${chunk}`;
   const t0 = Date.now();
@@ -179,7 +181,7 @@ export async function extractChunk(ctx, { chunk, src, tz = "America/New_York" })
   const raw = parseArray(out.text);
   // Expand the compact keys back to readable ones; unknown shapes are dropped by the validator later.
   const arr = raw && raw.map((e) => (e && typeof e === "object"
-    ? { title: e.t, date: e.d, time: e.h, venue: e.v, address: e.a, price_text: e.p, free: e.f, url: e.u, recurrence_text: e.r }
+    ? { title: e.t, date: e.d, time: e.h, venue: e.v, address: e.a, price_text: e.p, free: e.f, url: e.u, recurrence_text: e.r, through: e.x }
     : null)).filter(Boolean);
   return {
     events: arr || [],

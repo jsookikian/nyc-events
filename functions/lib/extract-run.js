@@ -22,7 +22,7 @@ const TRACK_MARK = '"missingTrack":1'; // in the result of plan jobs that refres
 
 // Bump when extraction/validation rules change: it is mixed into every chunk hash, so unchanged pages are
 // re-extracted once under the new rules instead of being skipped as "already seen".
-const EXTRACT_VERSION = "v3";
+const EXTRACT_VERSION = "v4";
 const sha = (t) => createHash("sha256").update(EXTRACT_VERSION + "|" + t).digest("hex").slice(0, 32);
 
 // The image URLs for the event links that appear in this chunk of text (links are marked as \u27e6url\u27e7).
@@ -160,6 +160,14 @@ function cleanUrl(u) {
   }
 }
 
+// "Through Dec 20" for a continuous run that the model collapsed into one row; null unless it is a valid later date.
+function throughNote(x, startLocalDate) {
+  if (typeof x !== "string" || !DATE_RE.test(x) || x <= startLocalDate) return null;
+  const d = new Date(x + "T12:00:00Z");
+  if (isNaN(d.getTime())) return null;
+  return "Through " + d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+}
+
 const str = (v, n) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null);
 
 export async function runExtractChunkJob(ctx, job) {
@@ -231,6 +239,9 @@ export async function runExtractChunkJob(ctx, job) {
     const ownAddress = str(e.address, 300);
     const address = ownAddress || (atHint && hint ? hint.address : null);
     const price = priceFrom(e.free, e.price_text);
+    // A source whose whole point is one price class (e.g. a free-things listing) supplies the default tier
+    // only when the page states nothing; a stated price still wins.
+    if (price.tier === "unlisted" && src.default_price_tier) price.tier = src.default_price_tier;
     const lookup = address || (modelVenue ? `${modelVenue}, New York, NY` : null);
     const geo = await boroughFor(ctx, lookup, geoBudget);
     if (!address && geo.confidence != null && geo.confidence < 0.7) geo.borough = null; // a name-only match must be a strong one
@@ -240,7 +251,7 @@ export async function runExtractChunkJob(ctx, job) {
     if (cats.has(dedupe)) { dropped.dupe++; continue; }
     rows.push([
       src.id, key, start.startsAt.toISOString(), start.localDate, start.localTime, start.allDay, title,
-      str(e.recurrence_text, 160), venue, address, geo.borough, geo.confidence,
+      throughNote(e.through, start.localDate) || str(e.recurrence_text, 160), venue, address, geo.borough, geo.confidence,
       price.tier, price.min, price.max, url, host, isExternalLink(host, allowed),
       statusFor({ startsAt: start.startsAt, url }), "llm-text", rootHash, runStart, seriesKey(title), image,
     ]);

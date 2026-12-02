@@ -19,7 +19,7 @@ export default [
     url: "https://theskint.com/feed/",
     extractor: "rss-llm",
     max_items: 6, // feed serves 10 posts; the newest 3 are often all sponsored blurbs, so 3 would miss the real roundup
-    enabled: false,
+    enabled: true,
     default_categories: "community",
     allowed_link_hosts: ["theskint.com", "eventbrite.com", "luma.com", "partiful.com", "instagram.com", "ticketweb.com"],
     note: "Daily roundup posts of free/cheap NYC events (weekday + date headers, times, price, link per line) interleaved with SPONSORED single-event posts. Roundups are ~15-19k chars (4-5 chunks), sponsored ~1 chunk. Roundups skip days (Thanksgiving break). Many venues, so no venue_hint; the venue is inline in each line.",
@@ -31,7 +31,8 @@ export default [
     ingestion_method: "web_calendar",
     url: "https://www.nycforfree.co/events",
     extractor: "html-llm",
-    enabled: false,
+    enabled: true,
+    default_price_tier: "free", // the site lists free things; a stated price on an event still wins,
     default_categories: "community",
     allowed_link_hosts: ["nycforfree.co"],
     note: "Use /events, not the homepage (homepage lists titles with no dates). robots.txt bans named AI crawlers (GPTBot, ClaudeBot, ...) but allows '*'; user chose to include (decisions.md, Q44). Mostly free brand pop-ups and multi-week date ranges (start/end date + daily hours), so expect range events; no price wording on the card (all listed as free). ~113 cards in one static HTML list, 14 chunks; some cards embed JSON blobs (wasted chars). Cloudflare-fronted but served 200 to the honest UA.",
