@@ -6,7 +6,7 @@ const CHUNK = 10;
 export const COLS = [
   "source_id", "source_event_key", "starts_at", "local_date", "local_time", "all_day", "title", "summary",
   "venue_name", "address", "borough", "borough_confidence", "price_tier", "price_min", "price_max",
-  "url", "link_host", "link_external", "status", "extraction_method", "content_hash", "fetched_at", "series_key", "image_url",
+  "url", "link_host", "link_external", "status", "extraction_method", "content_hash", "fetched_at", "series_key", "image_url", "ends_at",
 ];
 
 export async function writeEvents(ctx, src, rows, cats, runStart) {
@@ -16,7 +16,8 @@ export async function writeEvents(ctx, src, rows, cats, runStart) {
     let written = 0;
     const idRows = [];
     for (let i = 0; i < rows.length; i += CHUNK) {
-      const chunk = rows.slice(i, i + CHUNK);
+      // Rows from sources that never set ends_at (JSON-LD ingest) are one value short; pad with null.
+      const chunk = rows.slice(i, i + CHUNK).map((r) => (r.length < COLS.length ? r.concat(Array(COLS.length - r.length).fill(null)) : r));
       const values = chunk
         .map((_, r) => "(" + COLS.map((_, c) => `$${r * COLS.length + c + 1}`).join(",") + ")")
         .join(",");

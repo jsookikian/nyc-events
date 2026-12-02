@@ -22,7 +22,7 @@ const TRACK_MARK = '"missingTrack":1'; // in the result of plan jobs that refres
 
 // Bump when extraction/validation rules change: it is mixed into every chunk hash, so unchanged pages are
 // re-extracted once under the new rules instead of being skipped as "already seen".
-const EXTRACT_VERSION = "v4";
+const EXTRACT_VERSION = "v5";
 const sha = (t) => createHash("sha256").update(EXTRACT_VERSION + "|" + t).digest("hex").slice(0, 32);
 
 // The image URLs for the event links that appear in this chunk of text (links are marked as \u27e6url\u27e7).
@@ -222,7 +222,11 @@ export async function runExtractChunkJob(ctx, job) {
     const time = typeof e.time === "string" && TIME_RE.test(e.time) ? e.time : null;
     const start = parseStart(time ? `${e.date}T${time}` : e.date, tz);
     if (!start) { dropped.badDate++; continue; }
-    if (start.startsAt.getTime() < Date.now() - 86400000) { dropped.past++; continue; }
+    // A continuous run keeps its real start date and an end date, so it stays listed until it ends (the start may be past).
+    const throughLocal = typeof e.through === "string" && DATE_RE.test(e.through) && e.through > start.localDate ? e.through : null;
+    const endsAt = throughLocal ? (parseStart(throughLocal + "T23:59", tz) || {}).startsAt || null : null;
+    const stillRunning = !!endsAt && endsAt.getTime() >= Date.now();
+    if (start.startsAt.getTime() < Date.now() - 86400000 && !stillRunning) { dropped.past++; continue; }
     if (start.startsAt.getTime() > horizon) { dropped.far++; continue; }
 
     const evUrl = cleanUrl(e.url);
@@ -254,6 +258,7 @@ export async function runExtractChunkJob(ctx, job) {
       throughNote(e.through, start.localDate) || str(e.recurrence_text, 160), venue, address, geo.borough, geo.confidence,
       price.tier, price.min, price.max, url, host, isExternalLink(host, allowed),
       statusFor({ startsAt: start.startsAt, url }), "llm-text", rootHash, runStart, seriesKey(title), image,
+      stillRunning ? endsAt.toISOString() : null,
     ]);
     cats.set(dedupe, categoriesFor(title, src.default_categories));
   }

@@ -39,8 +39,10 @@ function buildFilter(opts, withCats) {
   const where = [
     "e.status = 'published'",
     "e.missing_since IS NULL",
-    "e.local_date >= " + p(opts.from),
+    // Params are positional: $1 = to, $2 = from (the main query's display-date CASE relies on $2).
+    // A continuous run (ends_at set) matches while it overlaps the window, not only on its start date.
     "e.local_date <= " + p(opts.to),
+    "COALESCE(to_char(e.ends_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD'), e.local_date) >= " + p(opts.from),
   ];
   if (opts.boroughs) {
     const named = opts.boroughs.filter((b) => b !== "unknown");
@@ -82,14 +84,15 @@ export default route({
       // 1) occurrences
       const f = buildFilter(opts, true);
       const rows = await ctx.db.query(
-        `SELECT e.id, e.title, e.summary, e.local_date, e.local_time, e.all_day, e.venue_name, e.address, e.borough,
+        `SELECT e.id, e.title, e.summary,
+                CASE WHEN e.local_date < $2 THEN $2 ELSE e.local_date END AS local_date, e.local_time, e.all_day, e.venue_name, e.address, e.borough,
                 e.price_tier, e.price_min, e.price_max, e.url, e.link_host, e.link_external, e.image_url, e.series_id,
                 s.title AS series_title, src.name AS source_name
            FROM nycev_events e
            JOIN nycev_sources src ON src.id = e.source_id
            LEFT JOIN nycev_series s ON s.id = e.series_id
           WHERE ${f.where}
-          ORDER BY e.local_date, COALESCE(e.local_time, '99:99'), e.title
+          ORDER BY CASE WHEN e.local_date < $2 THEN $2 ELSE e.local_date END, COALESCE(e.local_time, '99:99'), e.title
           LIMIT ${MAX_ROWS + 1}`,
         f.params
       );
