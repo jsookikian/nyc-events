@@ -155,9 +155,12 @@ export default route({
       for (const r of perSource) countBy[r.source_id] = Number(r.n);
       const sources = sources0.map((r) => ({ slug: r.slug, name: r.name, last_success_at: r.last_success_at, stale: r.stale, count: countBy[r.id] || 0 }));
 
-      return json({ ok: true, asOf: new Date().toISOString(), today, from, to, truncated, events, categories, sources });
+      // The data changes at most a few times a day, so identical queries can be served from the browser/edge
+      // cache for a short while (stale copies are served for 5 more minutes while a fresh one loads).
+      return json({ ok: true, asOf: new Date().toISOString(), today, from, to, truncated, events, categories, sources },
+        { headers: { "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=300" } });
     } catch (e) {
-      return json({ ok: false, error: String((e && e.message) || e) });
+      return json({ ok: false, error: String((e && e.message) || e) }, { headers: { "Cache-Control": "no-store" } });
     }
   },
 });
