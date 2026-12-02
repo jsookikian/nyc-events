@@ -14,11 +14,20 @@
   ];
 
   var $ = function (id) { return document.getElementById(id); };
-  var state = { range: "7", from: "", to: "", free: false, more: false, cats: [], today: nyToday() };
+  var state = { range: "7", from: "", to: "", free: false, more: false, cats: [], exclude: loadExclude(), today: nyToday() };
   var data = null;        // last successful response
   var seq = 0;            // guards against out-of-order responses
   var timer = null;
   var openSeries = {};    // series key -> expanded?
+
+  // Sources the viewer switched off, remembered per browser (best effort: storage can be blocked).
+  function loadExclude() {
+    try {
+      var v = JSON.parse(localStorage.getItem("nycev.exclude") || "[]");
+      return Array.isArray(v) ? v.filter(function (x) { return typeof x === "string"; }) : [];
+    } catch (_) { return []; }
+  }
+  function saveExclude() { try { localStorage.setItem("nycev.exclude", JSON.stringify(state.exclude)); } catch (_) {} }
 
   // ---------- helpers ----------
   function el(tag, text, cls) {
@@ -189,6 +198,53 @@
   $("boroughs-toggle").addEventListener("click", function () { state.more = !state.more; syncControls(); schedule(0); });
   $("clear-interests").addEventListener("click", function () { state.cats = []; renderInterests(); schedule(0); });
 
+  // ---------- sources sheet ----------
+  var sheet = $("sheet");
+  function setExclude(list) { state.exclude = list; saveExclude(); renderSources(); schedule(150); }
+  function renderSources() {
+    var focused = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute("data-slug");
+    var list = clear($("src-list"));
+    var srcs = (data && data.sources) || [];
+    // a switched-off source that no longer exists is simply ignored by the server
+    srcs.forEach(function (s) {
+      var li = el("li");
+      var lab = el("label", null, "f-src-row");
+      var cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = state.exclude.indexOf(s.slug) === -1;
+      cb.setAttribute("data-slug", s.slug);
+      cb.addEventListener("change", function () {
+        var rest = state.exclude.filter(function (x) { return x !== s.slug; });
+        setExclude(cb.checked ? rest : rest.concat(s.slug));
+      });
+      lab.appendChild(cb);
+      lab.appendChild(span(s.name, "nm"));
+      if (s.stale) lab.appendChild(span("may be stale", "f-hint"));
+      lab.appendChild(span(String(s.count), "n"));
+      li.appendChild(lab);
+      list.appendChild(li);
+      if (focused === s.slug) cb.focus(); // keep keyboard focus when the list is rebuilt after a toggle
+    });
+    var off = state.exclude.filter(function (x) { return srcs.some(function (s) { return s.slug === x; }); }).length;
+    var badge = $("filters-count");
+    badge.hidden = off === 0;
+    badge.textContent = off ? String(off) : "";
+    $("filters-open").setAttribute("aria-label", off ? "Filters, " + off + (off === 1 ? " source" : " sources") + " hidden" : "Filters");
+    var n = data && data.events ? data.events.length : 0;
+    $("sheet-done").textContent = n ? "Show " + n + (n === 1 ? " date" : " dates") : "Show events";
+  }
+  $("filters-open").addEventListener("click", function () {
+    if (sheet.showModal) sheet.showModal(); else sheet.setAttribute("open", "");
+  });
+  function closeSheet() { if (sheet.close) sheet.close(); else sheet.removeAttribute("open"); }
+  $("sheet-close").addEventListener("click", closeSheet);
+  $("sheet-done").addEventListener("click", closeSheet);
+  // a click on the dimmed backdrop (the dialog element itself, outside the panel) closes it
+  sheet.addEventListener("click", function (e) { if (e.target === sheet) closeSheet(); });
+  $("src-all").addEventListener("click", function () { setExclude([]); });
+  $("src-none").addEventListener("click", function () { setExclude(((data && data.sources) || []).map(function (s) { return s.slug; })); });
+  $("sheet-reset").addEventListener("click", function () { setExclude([]); });
+
   // ---------- fetching ----------
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(load, ms); }
 
@@ -198,6 +254,7 @@
       "boroughs=" + encodeURIComponent((state.more ? ALL_BOROUGHS : MAIN_BOROUGHS).join(","))];
     if (state.cats.length) q.push("cats=" + encodeURIComponent(state.cats.join(",")));
     if (state.free) q.push("free=1");
+    if (state.exclude.length) q.push("exclude=" + encodeURIComponent(state.exclude.join(",")));
     return q.join("&");
   }
 
@@ -258,6 +315,7 @@
     var actions = [];
     if (state.cats.length) actions.push({ label: "Clear interests", fn: function () { state.cats = []; renderInterests(); schedule(0); } });
     if (state.free) actions.push({ label: "Show paid too", fn: function () { state.free = false; syncControls(); schedule(0); } });
+    if (state.exclude.length) actions.push({ label: "Show all sources", fn: function () { setExclude([]); } });
     if (!state.more) actions.push({ label: "More boroughs", fn: function () { state.more = true; syncControls(); schedule(0); } });
     if (state.range === "7" || state.range === "30") {
       var next = state.range === "7" ? "30" : "90";
@@ -271,6 +329,7 @@
     setBusy(false);
     renderUpdated();
     renderInterests();
+    renderSources();
     var events = data.events || [];
     var groups = groupSeries(events);
     var box = clear($("results"));

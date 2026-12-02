@@ -26,6 +26,7 @@
         <span class="f-switch" aria-hidden="true"></span> More boroughs
       </button>
       <span class="f-hint" id="boroughs-note">Manhattan, Brooklyn + unknown</span>
+      <button type="button" class="f-toggle f-filters" id="filters-open" aria-haspopup="dialog">Filters <span class="f-count" id="filters-count" hidden></span></button>
     </div>
 
     <fieldset class="f-group">
@@ -42,4 +43,23 @@
 
   <footer class="f-foot">Listings link back to their sources. Check the source for the latest details.</footer>
 </div>
+<dialog id="sheet" class="f-sheet" aria-labelledby="sheet-title">
+  <div class="f-sheet-in">
+    <header class="f-sheet-head">
+      <h2 id="sheet-title">Filters</h2>
+      <button type="button" class="f-x" id="sheet-close" aria-label="Close filters">&times;</button>
+    </header>
+    <section class="f-sheet-body" aria-labelledby="src-title">
+      <div class="f-sheet-row">
+        <h3 id="src-title">Sources</h3>
+        <span><button type="button" class="f-link" id="src-all">All</button> · <button type="button" class="f-link" id="src-none">None</button></span>
+      </div>
+      <ul class="f-srclist" id="src-list"></ul>
+    </section>
+    <footer class="f-sheet-foot">
+      <button type="button" class="f-link" id="sheet-reset">Reset</button>
+      <button type="button" class="f-go" id="sheet-done">Show events</button>
+    </footer>
+  </div>
+</dialog>
 <script src="feed.js"></script>

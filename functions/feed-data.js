@@ -52,6 +52,10 @@ function buildFilter(opts, withCats) {
     where.push("(" + parts.join(" OR ") + ")");
   }
   if (opts.free) where.push("e.price_tier IN (" + FREE_TIERS.map(p).join(", ") + ")");
+  // Sources the viewer has switched off (by slug); new sources stay on by default.
+  if (opts.exclude && opts.exclude.length) {
+    where.push("e.source_id NOT IN (SELECT id FROM nycev_sources WHERE slug IN (" + opts.exclude.map(p).join(", ") + "))");
+  }
   if (withCats && opts.cats.length) {
     // A selected slug matches itself and every descendant (slug starts with "slug/").
     const ors = opts.cats.map((c) => "(ec.category_slug = " + p(c) + " OR ec.category_slug LIKE " + p(c + "/%") + ")");
@@ -79,7 +83,8 @@ export default route({
       }
       const cats = (sp.get("cats") || "").split(",").map((s) => s.trim()).filter((s) => /^[a-z0-9/-]{1,80}$/.test(s)).slice(0, 20);
       const free = sp.get("free") === "1";
-      const opts = { from, to, boroughs, cats, free };
+      const exclude = (sp.get("exclude") || "").split(",").map((x) => x.trim()).filter((x) => /^[a-z0-9_-]{1,60}$/.test(x)).slice(0, 60);
+      const opts = { from, to, boroughs, cats, free, exclude };
 
       // 1) occurrences
       const f = buildFilter(opts, true);
@@ -140,7 +145,15 @@ export default route({
       }));
 
       // 4) source freshness
-      const sources = await ctx.db.query(`SELECT name, last_success_at, stale FROM nycev_sources WHERE enabled = true ORDER BY name`);
+      //    and per-source counts for the current filters except the source selection itself
+      const fs = buildFilter({ ...opts, exclude: [] }, false);
+      const [sources0, perSource] = await Promise.all([
+        ctx.db.query(`SELECT id, slug, name, last_success_at, stale FROM nycev_sources WHERE enabled = true ORDER BY name`),
+        ctx.db.query(`SELECT e.source_id, COUNT(*) AS n FROM nycev_events e WHERE ${fs.where} GROUP BY e.source_id`, fs.params),
+      ]);
+      const countBy = {};
+      for (const r of perSource) countBy[r.source_id] = Number(r.n);
+      const sources = sources0.map((r) => ({ slug: r.slug, name: r.name, last_success_at: r.last_success_at, stale: r.stale, count: countBy[r.id] || 0 }));
 
       return json({ ok: true, asOf: new Date().toISOString(), today, from, to, truncated, events, categories, sources });
     } catch (e) {
