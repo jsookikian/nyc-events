@@ -375,12 +375,19 @@
   var cluster = null, markers = {}, groupsByKey = {}, selKey = null, lastSig = "", controlsAdded = false;
   function isFreeEv(e) { return e.price_tier === "free" || e.price_tier === "free_rsvp" || e.price_tier === "donation" || e.price_tier === "free_w_purchase"; }
   function placeKind(g) { var f = g.ev.filter(isFreeEv).length; return f === g.ev.length ? "free" : f === 0 ? "paid" : "mix"; }
+  function shortTime(e) {
+    if (e.all_day) return "All day";
+    if (!e.local_time) return "TBA";
+    var p = e.local_time.split(":"), h = +p[0], m = p[1] || "00";
+    return (h % 12 || 12) + (m === "00" ? "" : ":" + m) + (h < 12 ? "a" : "p");
+  }
+  function pinLabel(g) { return g.ev.length > 1 ? g.ev.length + " events" : shortTime(g.ev[0]); }
   function pinIcon(L, g, on) {
-    var n = g.ev.length, size = on ? 42 : (n > 1 ? 34 : 26);
+    // a pill (time, or the count for a venue with several dates) coloured by price; its pointer sits on the exact coordinate
     return L.divIcon({
-      className: "",
-      html: '<div class="f-pin ' + placeKind(g) + (on ? " on" : "") + (n === 1 ? " one" : "") + '" style="width:' + size + "px;height:" + size + 'px">' + (n > 1 ? n : "") + "</div>",
-      iconSize: [size, size]
+      className: "f-pinwrap",
+      html: '<div class="f-pill ' + placeKind(g) + (on ? " on" : "") + '">' + pinLabel(g) + "</div>",
+      iconSize: [0, 0], iconAnchor: [0, 0], popupAnchor: [0, -42], tooltipAnchor: [0, -42]
     });
   }
   function clusterIcon(L, c) {
@@ -637,10 +644,20 @@
       nearLayer.clearLayers();
       markers = {}; groupsByKey = {};
       var order = [];
+      function vname(e) { return String(e.venue_name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); }
       located.forEach(function (e) {
-        var k = Number(e.lat).toFixed(4) + "," + Number(e.lng).toFixed(4);
-        if (!groupsByKey[k]) { groupsByKey[k] = { key: k, lat: Number(e.lat), lng: Number(e.lng), ev: [] }; order.push(k); }
-        groupsByKey[k].ev.push(e);
+        var pt = { lat: Number(e.lat), lng: Number(e.lng) }, vn = vname(e), g = null;
+        for (var i = 0; i < order.length && !g; i++) {
+          var c = groupsByKey[order[i]], d = miles(c, pt);
+          // the same spot, or the same venue geocoded a few blocks apart (e.g. a park vs. its street address)
+          if (d < 0.007 || (vn && vname(c.ev[0]) === vn && d < 0.15)) g = c;
+        }
+        if (!g) {
+          var k = pt.lat.toFixed(5) + "," + pt.lng.toFixed(5);
+          g = groupsByKey[k] = { key: k, lat: pt.lat, lng: pt.lng, ev: [] };
+          order.push(k);
+        }
+        g.ev.push(e);
       });
       if (selKey && !groupsByKey[selKey]) selKey = null;
       var canHover = window.matchMedia("(hover: hover)").matches;
@@ -648,11 +665,14 @@
       order.forEach(function (k) {
         var g = groupsByKey[k], n = g.ev.length;
         var m = L.marker([g.lat, g.lng], {
-          icon: pinIcon(L, g, k === selKey), evCount: n, keyboard: true, riseOnHover: true,
-          title: (g.ev[0].venue_name || "Event location") + ", " + n + (n === 1 ? " event" : " events")
+          icon: pinIcon(L, g, k === selKey), evCount: n, keyboard: true, riseOnHover: true
+        });
+        m.on("add", function () {
+          var node = m.getElement();
+          if (node) node.setAttribute("aria-label", (g.ev[0].venue_name || "Event location") + ", " + n + (n === 1 ? " event" : " events"));
         });
         m.bindPopup(function () { return popBody(g); }, { className: "f-popup", maxWidth: 330, minWidth: 250, autoPanPaddingTopLeft: [16, 130], autoPanPaddingBottomRight: [16, padBottom], closeButton: true });
-        if (canHover) m.bindTooltip(function () { return tipBody(g); }, { direction: "top", offset: [0, -18], opacity: 1, className: "f-tip" });
+        if (canHover) m.bindTooltip(function () { return tipBody(g); }, { direction: "top", offset: [0, 0], opacity: 1, className: "f-tip" });
         m.on("popupopen", function () {
           m.closeTooltip();
           if (selKey !== k) setSelected(k, { scroll: true });
