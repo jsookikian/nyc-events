@@ -849,12 +849,15 @@
       var d = g.occ[0].local_date;
       if (d !== day) {
         day = d;
+        // each day is its own section so its sticky heading scrolls away with it instead of stacking behind later ones
+        var sec = el("section", null, "f-daysec");
         var h = el("h2", fmtDay(d, { weekday: "long", month: "short", day: "numeric" }), "f-day");
         var rel = relDay(d);
         if (rel) { h.appendChild(document.createTextNode(" ")); h.appendChild(span(rel, "rel")); }
-        box.appendChild(h);
+        sec.appendChild(h);
         list = el("ul", null, "f-list");
-        box.appendChild(list);
+        sec.appendChild(list);
+        box.appendChild(sec);
       }
       var li = el("li");
       li.appendChild(card(g));
