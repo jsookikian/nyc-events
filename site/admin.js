@@ -35,7 +35,7 @@
   }
 
   function render(d) {
-    document.getElementById("asof").textContent = "As of " + when(d.now) + " · " + d.byStatus.map(function (s) { return s.n + " " + s.status; }).join(" · ") + " · " + d.unclassified + " unclassified";
+    document.getElementById("asof").textContent = "As of " + when(d.now) + " \u00b7 " + d.byStatus.map(function (s) { return s.n + " " + s.status; }).join(" \u00b7 ") + " \u00b7 " + d.unclassified + " unclassified";
 
     var st = rowsOf("sources");
     d.sources.forEach(function (s) {
@@ -45,7 +45,7 @@
       var c = cell(tr, health);
       if (s.last_error) c.appendChild(el("div", s.last_error, "muted mono"));
       cell(tr, when(s.last_success_at));
-      cell(tr, s.last_row_count == null ? "–" : s.last_row_count);
+      cell(tr, s.last_row_count == null ? "\u2013" : s.last_row_count);
       cell(tr, s.upcoming);
       cell(tr, Number(s.missing) > 0 ? el("span", s.missing, "pill warn") : "0");
       var b = el("button", "Ingest now"); b.dataset.slug = s.slug; b.dataset.kind = "ingest";
@@ -73,13 +73,13 @@
       at.appendChild(tr);
     });
 
-    document.getElementById("jobs-summary").textContent = d.jobCounts.map(function (j) { return j.n + " " + j.status; }).join(" · ") || "No jobs yet.";
+    document.getElementById("jobs-summary").textContent = d.jobCounts.map(function (j) { return j.n + " " + j.status; }).join(" \u00b7 ") || "No jobs yet.";
     var jt = rowsOf("jobs");
     d.jobs.forEach(function (j) {
       var tr = document.createElement("tr");
       cell(tr, when(j.created_at));
       cell(tr, j.kind);
-      cell(tr, j.slug || "–");
+      cell(tr, j.slug || "\u2013");
       cell(tr, el("span", j.status, "pill " + (j.status === "done" ? "ok" : j.status === "failed" ? "bad" : "warn")));
       cell(tr, j.attempts);
       cell(tr, j.last_error || j.result || "", "mono");
@@ -89,7 +89,7 @@
     var tl = document.getElementById("ticks");
     while (tl.firstChild) tl.removeChild(tl.firstChild);
     if (!d.ticks.length) tl.appendChild(el("li", "No ticks yet: the schedule has not fired.", "muted"));
-    d.ticks.forEach(function (t) { tl.appendChild(el("li", when(t.at) + " — " + t.note, "mono")); });
+    d.ticks.forEach(function (t) { tl.appendChild(el("li", when(t.at) + " \u2014 " + t.note, "mono")); });
   }
 
   function load() {

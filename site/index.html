@@ -1,3 +1,4 @@
+<meta charset="utf-8">
 <link rel="stylesheet" href="feed.css">
 <a class="skip" href="#feed">Skip to events</a>
 <div class="feed-page">
@@ -38,21 +39,80 @@
 
   <div class="f-tabs" role="tablist" aria-label="View">
     <button type="button" role="tab" class="f-tab" id="tab-list" aria-controls="results" aria-selected="true">List</button>
-    <button type="button" role="tab" class="f-tab" id="tab-map" aria-controls="map-view" aria-selected="false">Map</button>
+    <button type="button" role="tab" class="f-tab" id="tab-map" aria-controls="mapapp" aria-selected="false">Map</button>
   </div>
 
   <main id="feed" class="f-feed" tabindex="-1" aria-busy="true">
     <p class="f-summary" id="summary" role="status"></p>
     <div id="results"></div>
-    <section id="map-view" class="f-mapview" aria-label="Events on a map" hidden>
-      <p class="f-hint" id="map-note"></p>
-      <div id="map" class="f-map-box" role="region" aria-label="Map of event locations"></div>
-      <div id="map-detail" class="f-map-detail" aria-live="polite"></div>
-    </section>
   </main>
 
   <footer class="f-foot">Listings link back to their sources. Check the source for the latest details.</footer>
 </div>
+<div id="mapapp" class="f-mapapp" role="region" aria-label="Events map" hidden>
+  <div class="f-ma-side">
+    <div class="f-ma-head">
+      <div class="f-ma-top">
+        <button type="button" class="f-ma-btn" id="ma-back" aria-label="Back to the list">&larr;<span class="f-ma-lbl"> List</span></button>
+        <form id="near-form" class="f-ma-search" role="search">
+          <label class="f-sr" for="near-addr">Search an address in NYC</label>
+          <input id="near-addr" type="search" placeholder="Search an address in NYC" autocomplete="off" maxlength="120" enterkeyhint="search">
+        </form>
+        <button type="button" class="f-ma-btn" id="ma-filters" aria-haspopup="dialog">Filters <span class="f-count" id="ma-filters-count" hidden></span></button>
+      </div>
+      <div class="f-ma-chips" id="ma-chips">
+        <button type="button" class="f-chip small" id="ma-free" aria-pressed="false">Free</button>
+        <button type="button" class="f-chip small" id="near-here" aria-pressed="false">Near me</button>
+        <span class="f-ma-radius" id="near-radius" role="group" aria-label="Distance" hidden>
+          <button type="button" class="f-chip small" data-mi="0" aria-pressed="true">Any</button>
+          <button type="button" class="f-chip small" data-mi="0.5" aria-pressed="false">&frac12; mi</button>
+          <button type="button" class="f-chip small" data-mi="1" aria-pressed="false">1 mi</button>
+          <button type="button" class="f-chip small" data-mi="2" aria-pressed="false">2 mi</button>
+          <button type="button" class="f-chip small" data-mi="5" aria-pressed="false">5 mi</button>
+          <button type="button" class="f-chip small" id="near-clear" aria-label="Clear the location">&times;</button>
+        </span>
+      </div>
+    </div>
+    <aside class="f-ma-sheet" id="ma-sheet" data-snap="peek" aria-label="Places in this map view">
+      <button type="button" class="f-ma-grab" id="ma-grab" aria-label="Resize the list"><span></span></button>
+      <p class="f-panel-head" id="panel-head" aria-live="polite"></p>
+      <p class="f-hint f-ma-note" id="map-note" role="status"></p>
+      <ul class="f-panel-list" id="panel-list"></ul>
+      <p class="f-ma-attr">&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</p>
+    </aside>
+  </div>
+  <div class="f-ma-mapcol"><div id="map" class="f-ma-map" aria-label="Map of event locations"></div></div>
+</div>
+
+<dialog id="mfilters" class="f-sheet" aria-labelledby="mf-title">
+  <div class="f-sheet-in">
+    <header class="f-sheet-head">
+      <h2 id="mf-title">Filters</h2>
+      <button type="button" class="f-x" id="mf-close" aria-label="Close filters">&times;</button>
+    </header>
+    <div class="f-sheet-body">
+      <section class="f-mf-sec"><div class="f-sheet-row"><h3>When</h3></div><div class="f-chips" id="m-range-chips"></div></section>
+      <section class="f-mf-sec f-row">
+        <button type="button" class="f-toggle f-toggle-free" id="m-free" aria-pressed="false"><span class="f-switch" aria-hidden="true"></span> Free only</button>
+        <button type="button" class="f-toggle" id="m-more" aria-pressed="false"><span class="f-switch" aria-hidden="true"></span> More boroughs</button>
+      </section>
+      <section class="f-mf-sec"><div class="f-sheet-row"><h3>Interests</h3><button type="button" class="f-link" id="m-clear-interests" hidden>Clear</button></div><div class="f-interests" id="m-interests"></div></section>
+      <section class="f-mf-sec"><div class="f-sheet-row"><h3>Map style</h3></div>
+        <div class="f-chips" id="basemaps" role="group" aria-label="Map style">
+          <button type="button" class="f-chip small" data-base="streets" aria-pressed="true">Streets</button>
+          <button type="button" class="f-chip small" data-base="light" aria-pressed="false">Light</button>
+          <button type="button" class="f-chip small" data-base="dark" aria-pressed="false">Dark</button>
+        </div>
+      </section>
+      <section class="f-mf-sec"><button type="button" class="f-link" id="m-sources">Choose which sources to show&hellip;</button></section>
+    </div>
+    <footer class="f-sheet-foot">
+      <span></span>
+      <button type="button" class="f-go" id="mf-done">Show events</button>
+    </footer>
+  </div>
+</dialog>
+
 <dialog id="sheet" class="f-sheet" aria-labelledby="sheet-title">
   <div class="f-sheet-in">
     <header class="f-sheet-head">
