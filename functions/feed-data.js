@@ -42,7 +42,8 @@ function buildFilter(opts, withCats) {
     // Params are positional: $1 = to, $2 = from (the main query's display-date CASE relies on $2).
     // A continuous run (ends_at set) matches while it overlaps the window, not only on its start date.
     "e.local_date <= " + p(opts.to),
-    "COALESCE(to_char(e.ends_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD'), e.local_date) >= " + p(opts.from),
+    // ends_at is 23:59 local on the last day, so "ends on/after `from`" == ends_at >= from 05:00Z (holds across DST).
+    "((e.ends_at IS NULL AND e.local_date >= " + p(opts.from) + ") OR e.ends_at >= " + p(opts.from + "T05:00:00Z") + ")",
   ];
   if (opts.boroughs) {
     const named = opts.boroughs.filter((b) => b !== "unknown");
