@@ -266,7 +266,8 @@
   function setWhen(id) {
     // tapping the active preset again turns it off, back to the default week
     if (id === state.when && id !== "week") id = "week";
-    if (id === "custom" && !state.from) { var cr = currentRange(); state.from = cr.from; state.to = cr.to; }
+    // Dates starts as one day (today); the Date range switch adds an end date
+    if (id === "custom" && id !== state.when) { state.from = state.today; state.to = state.today; rangeMode = false; }
     state.when = id;
     syncControls();
     if (id === "custom") { $("custom-range").hidden = false; }
@@ -277,7 +278,7 @@
     if (state.when !== "custom") { err.hidden = true; return true; }
     var ok = YMD.test(state.from) && YMD.test(state.to) && state.to >= state.from;
     err.hidden = ok;
-    err.textContent = ok ? "" : "Pick a start date and an end date that is the same or later.";
+    err.textContent = ok ? "" : rangeMode ? "Pick a start date and an end date that is the same or later." : "Pick a date.";
     return ok;
   }
   function nearOn() { return !!(state.near && state.mi > 0); }
@@ -295,8 +296,13 @@
   function syncControls() {
     renderWhenChips();
     $("custom-range").hidden = state.when !== "custom";
+    if (state.when === "custom" && state.from !== state.to) rangeMode = true;
     $("from-input").value = state.from;
     $("to-input").value = state.to;
+    $("from-input").min = $("to-input").min = state.today;
+    $("to-wrap").hidden = !rangeMode;
+    $("from-label").textContent = rangeMode ? "From" : "Date";
+    $("range-toggle").setAttribute("aria-pressed", String(rangeMode));
     ["free-toggle", "ma-free"].forEach(function (id) { $(id).setAttribute("aria-pressed", state.free ? "true" : "false"); });
     $("boroughs-toggle").setAttribute("aria-pressed", state.more ? "true" : "false");
     $("boroughs-note").textContent = state.more ? "All five boroughs, plus events with no borough listed" : "Manhattan, Brooklyn, plus events with no borough listed";
@@ -311,9 +317,18 @@
     });
     syncNear();
   }
+  var rangeMode = false;
+  $("range-toggle").addEventListener("click", function () {
+    rangeMode = !rangeMode;
+    // turning the range off goes back to the start date alone
+    if (!rangeMode) state.to = state.from;
+    syncControls();
+    if (validRange()) schedule(0);
+    if (rangeMode) $("to-input").focus();
+  });
   $("from-input").addEventListener("change", function (e) {
     state.from = e.target.value;
-    if (state.to && state.to < state.from) { state.to = state.from; $("to-input").value = state.to; }
+    if (!rangeMode || (state.to && state.to < state.from)) { state.to = state.from; $("to-input").value = state.to; }
     renderWhenChips();
     if (validRange()) schedule(0);
   });

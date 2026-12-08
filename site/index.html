@@ -19,8 +19,9 @@
     <h2 class="f-rail-h">When</h2>
     <div class="f-when f-scroll" id="range-chips" role="group" aria-label="When"></div>
     <div class="f-custom" id="custom-range" hidden>
-      <label>From <input type="date" id="from-input"></label>
-      <label>To <input type="date" id="to-input"></label>
+      <label><span id="from-label">Date</span> <input type="date" id="from-input"></label>
+      <label id="to-wrap" hidden>To <input type="date" id="to-input"></label>
+      <button type="button" class="f-toggle f-rangetoggle" id="range-toggle" aria-pressed="false"><span class="f-switch" aria-hidden="true"></span> Date range</button>
       <p class="f-hint" id="range-error" role="alert" hidden></p>
     </div>
     <h2 class="f-rail-h">Price and place</h2>

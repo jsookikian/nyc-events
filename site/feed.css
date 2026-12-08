@@ -67,6 +67,8 @@ html.f-noscroll, html.f-noscroll body { overflow: hidden; }
 .f-custom input { font: 15px var(--font); padding: 0 10px; min-height: 40px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); }
 .f-hint { margin: 0; font-size: 13px; line-height: 1.4; color: var(--muted); }
 #range-error { width: 100%; color: var(--bad); font-weight: 600; }
+.f-rangetoggle { min-height: 40px; font-size: 14px; }
+.f-custom input { min-width: 0; }
 .f-rail-more { display: none; }
 
 /* ---------- the list ---------- */
