@@ -575,7 +575,7 @@
     // a white disc sized by event count; the green arc around it is the share that is free
     var n = 0, free = 0;
     c.getAllChildMarkers().forEach(function (m) { n += m.options.evCount || 1; free += m.options.freeCount || 0; });
-    var size = Math.round(Math.min(64, 30 + 7 * Math.log2(n))), pct = Math.round(100 * free / n);
+    var size = Math.round(Math.min(50, 28 + 4.5 * Math.log2(n))), pct = Math.round(100 * free / n);
     return L.divIcon({ className: "", iconSize: [size, size],
       html: '<div class="f-cluster" style="width:' + size + "px;height:" + size + "px;--free:" + pct + '%"><span>' + n + "</span></div>" });
   }
@@ -803,7 +803,7 @@
       if (state.view !== "map") return;
       if (!map) {
         map = L.map("map", { maxZoom: 19, zoomControl: false, attributionControl: false, scrollWheelZoom: true }).setView([40.73, -73.95], 11);
-        cluster = L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 44, spiderfyOnMaxZoom: true, iconCreateFunction: function (c) { return clusterIcon(L, c); } });
+        cluster = L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 56, spiderfyOnMaxZoom: true, iconCreateFunction: function (c) { return clusterIcon(L, c); } });
         map.addLayer(cluster);
         nearLayer = L.layerGroup().addTo(map);
         map.on("click", function (ev) {
