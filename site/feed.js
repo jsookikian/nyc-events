@@ -1,26 +1,29 @@
 (function () {
   "use strict";
   // Event text comes from scraped pages and is untrusted: all DOM is built with createElement/textContent,
-  // and href is only ever set for http(s) URLs.
+  // and href is only ever set for http(s) URLs. Keep this file ASCII-only (use \u escapes).
 
   var API = "api/feed-data";
   var MAIN_BOROUGHS = ["Manhattan", "Brooklyn", "unknown"]; // unknown = borough not listed
   var ALL_BOROUGHS = ["Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island", "unknown"];
-  var RANGES = [
-    { id: "7", label: "7 days", days: 6 },
-    { id: "30", label: "30 days", days: 29 },
-    { id: "90", label: "3 months", days: 90 },
-    { id: "custom", label: "Custom" }
+  var WHEN = [
+    { id: "today", label: "Today" },
+    { id: "tonight", label: "Tonight" },
+    { id: "weekend", label: "Weekend" },
+    { id: "week", label: "Week" },
+    { id: "custom", label: "Dates" }
   ];
+  var EVENING = 17 * 60; // "tonight" and Friday-of-the-weekend start at 5 pm
 
   var $ = function (id) { return document.getElementById(id); };
-  var state = { range: "7", from: "", to: "", free: false, more: false, cats: [], view: (location.hash === "#map" ? "map" : "list"), exclude: loadExclude(), near: null, mi: 0, pick: false, base: loadBase(), today: nyToday() };
+  var state = { when: "week", from: "", to: "", free: false, more: false, cats: [], view: (location.hash === "#map" ? "map" : "list"),
+    exclude: loadExclude(), near: null, mi: 0, pick: false, base: loadBase(), today: nyToday() };
+  loadFilters();
   var data = null;        // last successful response
   var seq = 0;            // guards against out-of-order responses
   var timer = null;
-  var openSeries = {};    // series key -> expanded?
 
-  // Sources the viewer switched off, remembered per browser (best effort: storage can be blocked).
+  // ---------- storage (best effort: storage can be blocked) ----------
   function loadExclude() {
     try {
       var v = JSON.parse(localStorage.getItem("nycev.exclude") || "[]");
@@ -29,6 +32,33 @@
   }
   function loadBase() { try { var b = localStorage.getItem("nycev.base"); return b === "light" || b === "dark" ? b : "streets"; } catch (_) { return "streets"; } }
   function saveExclude() { try { localStorage.setItem("nycev.exclude", JSON.stringify(state.exclude)); } catch (_) {} }
+  var YMD = /^\d{4}-\d{2}-\d{2}$/;
+  function loadFilters() {
+    try {
+      var f = JSON.parse(localStorage.getItem("nycev.filters") || "null");
+      if (!f || f.v !== 1) return;
+      if (WHEN.some(function (w) { return w.id === f.when; })) state.when = f.when;
+      if (state.when === "custom") {
+        // a saved custom range that has already passed falls back to the week
+        if (YMD.test(f.from) && YMD.test(f.to) && f.to >= state.today) { state.from = f.from < state.today ? state.today : f.from; state.to = f.to; }
+        else state.when = "week";
+      }
+      state.free = f.free === true;
+      state.more = f.more === true;
+      if (Array.isArray(f.cats)) state.cats = f.cats.filter(function (c) { return typeof c === "string" && /^[a-z0-9/-]{1,80}$/.test(c); }).slice(0, 20);
+      var n = f.near;
+      if (n && isFinite(n.lat) && isFinite(n.lng) && typeof n.label === "string") {
+        state.near = { lat: Number(n.lat), lng: Number(n.lng), label: n.label.slice(0, 120) };
+        state.mi = [0, 0.5, 1, 2, 5].indexOf(Number(f.mi)) !== -1 ? Number(f.mi) : 0;
+      }
+    } catch (_) {}
+  }
+  function saveFilters() {
+    // the device's own location is never stored; a searched address or dropped pin is (the user chose it)
+    var near = state.near && state.near.label !== "your location" ? state.near : null;
+    var f = { v: 1, when: state.when, from: state.from, to: state.to, free: state.free, more: state.more, cats: state.cats, near: near, mi: near ? state.mi : 0 };
+    try { localStorage.setItem("nycev.filters", JSON.stringify(f)); } catch (_) {}
+  }
 
   // ---------- helpers ----------
   function el(tag, text, cls) {
@@ -37,10 +67,16 @@
     if (cls) n.className = cls;
     return n;
   }
+  function span(text, cls) { return el("span", text, cls); }
   function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); return n; }
-  function nyToday() {
-    return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  function nyParts() {
+    var p = {};
+    new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(new Date()).forEach(function (x) { p[x.type] = x.value; });
+    return p;
   }
+  function nyToday() { var p = nyParts(); return p.year + "-" + p.month + "-" + p.day; }
+  function nyNowMinutes() { var p = nyParts(); return (+p.hour % 24) * 60 + (+p.minute); }
   function parseYmd(s) { var p = s.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); }
   function addDays(ymd, n) {
     var d = parseYmd(ymd); d.setDate(d.getDate() + n);
@@ -53,11 +89,18 @@
     if (ymd === addDays(state.today, 1)) return "Tomorrow";
     return "";
   }
-  function fmtTime(e) {
+  function minutesOf(e) { if (!e.local_time) return null; var p = e.local_time.split(":"); return (+p[0]) * 60 + (+(p[1] || 0)); }
+  // The one time formatter. "7 pm", "7:30 pm", "All day", "Time TBA"; short: "7p", "TBA".
+  function timeText(e, short) {
     if (e.all_day) return "All day";
-    if (!e.local_time) return "Time TBA";
+    if (!e.local_time) return short ? "TBA" : "Time TBA";
     var p = e.local_time.split(":"), h = +p[0], m = p[1] || "00";
-    return (h % 12 || 12) + (m === "00" ? "" : ":" + m) + " " + (h < 12 ? "am" : "pm");
+    var base = (h % 12 || 12) + (m === "00" ? "" : ":" + m);
+    return short ? base + (h < 12 ? "a" : "p") : base + " " + (h < 12 ? "am" : "pm");
+  }
+  function whenText(e) {
+    var rel = relDay(e.local_date);
+    return (rel ? rel + " \u00b7 " : "") + fmtDay(e.local_date, { weekday: "short", month: "short", day: "numeric" }) + " \u00b7 " + timeText(e);
   }
   function safeHref(a, url) {
     if (/^https?:\/\//i.test(url || "")) {
@@ -70,28 +113,53 @@
     var v = Number(n);
     return "$" + (v % 1 ? v.toFixed(2) : String(v));
   }
+  function isFreeEv(e) { return e.price_tier === "free" || e.price_tier === "free_rsvp" || e.price_tier === "donation"; }
+  function tierOf(e) { return e.price_tier === "paid" ? "paid" : isFreeEv(e) ? "free" : "unlisted"; }
   function priceBadge(e) {
-    var t = e.price_tier, label, cls;
-    if (t === "free") { label = "Free"; cls = "free"; }
-    else if (t === "free_rsvp") { label = "Free \u00b7 RSVP"; cls = "free"; }
-    else if (t === "donation") { label = "Donation"; cls = "free"; }
-    else if (t === "free_w_purchase") { label = "Free w/ purchase"; cls = "free"; }
+    var t = e.price_tier, label;
+    if (t === "free") label = "Free";
+    else if (t === "free_rsvp") label = "Free \u00b7 RSVP";
+    else if (t === "donation") label = "Donation";
     else if (t === "paid") {
-      cls = "paid";
       var lo = e.price_min, hi = e.price_max;
       if (lo != null && hi != null && Number(hi) !== Number(lo)) label = money(lo) + "\u2013" + money(hi);
       else if (lo != null) label = money(lo);
       else if (hi != null) label = money(hi);
       else label = "Paid";
-    } else { label = "Price not listed"; cls = "unlisted"; }
-    return el("span", label, "f-badge " + cls);
+    } else label = "Price not listed";
+    return el("span", label, "f-badge " + tierOf(e));
   }
-  function span(text, cls) { return el("span", text, cls); }
+  var BOROUGH_RE = /\b(ny|new york|manhattan|brooklyn|queens|bronx|staten island)\b/i;
+  // The one maps-link helper: a search for the place, or directions to it.
+  function mapsHref(e, directions) {
+    var q = [e.venue_name, e.address, e.address ? "" : e.borough].filter(Boolean).join(", ");
+    if (q && !BOROUGH_RE.test(q)) q += ", New York, NY";
+    var hasPt = e.lat != null && e.lng != null;
+    if (!q && !hasPt) return null;
+    if (directions) return "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(hasPt ? e.lat + "," + e.lng : q);
+    return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q || e.lat + "," + e.lng);
+  }
+  function placeLine(e) {
+    var bits = [];
+    if (e.venue_name) bits.push(e.venue_name);
+    else if (e.address) bits.push(e.address);
+    if (e.borough && !(e.address && !e.venue_name && e.address.toLowerCase().indexOf(e.borough.toLowerCase()) !== -1)) bits.push(e.borough);
+    return bits.join(" \u00b7 ");
+  }
+  var toastTimer = null;
+  function toast(msg) {
+    var t = $("toast");
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.hidden = true; }, 2600);
+  }
+  function openDlg(d) { if (d.showModal) { if (!d.open) d.showModal(); } else d.setAttribute("open", ""); }
+  function closeDlg(d) { if (d.close) { if (d.open) d.close(); } else d.removeAttribute("open"); }
 
   // ---------- categories ----------
-  function catIndex() {
+  function catIndex(list) {
     var by = {}, kids = {};
-    ((data && data.categories) || []).forEach(function (c) { by[c.slug] = c; });
+    (list || (data && data.categories) || []).forEach(function (c) { by[c.slug] = c; });
     Object.keys(by).forEach(function (s) {
       var p = by[s].parent_slug;
       if (p && !by[p]) p = null; // orphan: treat as top level
@@ -103,13 +171,10 @@
   function hasSelectedDescendant(slug) {
     return state.cats.some(function (c) { return c.indexOf(slug + "/") === 0; });
   }
-
   function renderInterests() {
-    buildInterests($("interests"), $("clear-interests"));
-    buildInterests($("m-interests"), $("m-clear-interests"));
-  }
-  function buildInterests(box, clearBtn) {
-    clear(box);
+    var box = clear($("interests"));
+    $("clear-interests").hidden = state.cats.length === 0;
+    if (!data) { box.appendChild(el("span", "Loading\u2026", "f-hint")); return; }
     var idx = catIndex();
     function visible(c) { return c.count > 0 || isSelected(c.slug) || hasSelectedDescendant(c.slug); }
     function chip(c, small) {
@@ -123,9 +188,7 @@
       return b;
     }
     function level(parentKey, container, depth) {
-      (idx.kids[parentKey] || []).filter(visible).forEach(function (c) {
-        container.appendChild(chip(c, depth > 0));
-      });
+      (idx.kids[parentKey] || []).filter(visible).forEach(function (c) { container.appendChild(chip(c, depth > 0)); });
       // children of an expanded node (selected, or with a selected descendant) go in an indented row below
       (idx.kids[parentKey] || []).filter(visible).forEach(function (c) {
         if ((isSelected(c.slug) || hasSelectedDescendant(c.slug)) && (idx.kids[c.slug] || []).some(visible)) {
@@ -138,76 +201,129 @@
       });
     }
     level("", box, 0);
-    if (!box.firstChild) box.appendChild(el("span", "No interests to filter by for this range.", "f-hint"));
-    clearBtn.hidden = state.cats.length === 0;
+    if (!box.firstChild) box.appendChild(el("span", "No interests to filter by for these dates.", "f-hint"));
   }
-
   function toggleCat(slug) {
-    var i = state.cats.indexOf(slug);
-    if (i === -1) {
+    if (!isSelected(slug)) {
       // picking a child while its ancestor is selected narrows the selection to that child
       state.cats = state.cats.filter(function (c) { return slug.indexOf(c + "/") !== 0; });
       state.cats.push(slug);
-    }
-    else state.cats = state.cats.filter(function (c) { return c !== slug && c.indexOf(slug + "/") !== 0; });
+    } else state.cats = state.cats.filter(function (c) { return c !== slug && c.indexOf(slug + "/") !== 0; });
     renderInterests();
     schedule(0);
   }
 
-  // ---------- controls ----------
+  // ---------- when / filter bar ----------
   function currentRange() {
-    if (state.range === "custom") return { from: state.from, to: state.to };
-    var r = RANGES.filter(function (x) { return x.id === state.range; })[0];
-    return { from: state.today, to: addDays(state.today, r.days) };
+    var t = state.today;
+    if (state.when === "custom") return { from: state.from, to: state.to };
+    if (state.when === "today" || state.when === "tonight") return { from: t, to: t };
+    if (state.when === "weekend") {
+      var dow = parseYmd(t).getDay(); // 0 Sun .. 6 Sat
+      if (dow === 0) return { from: t, to: t };
+      if (dow === 6) return { from: t, to: addDays(t, 1) };
+      var fri = addDays(t, 5 - dow);
+      return { from: fri, to: addDays(fri, 2) };
+    }
+    return { from: t, to: addDays(t, 6) };
   }
-  function renderRangeChips() {
-    [["range-chips", true], ["m-range-chips", false]].forEach(function (cfg) {
+  // Time-of-day rules the server doesn't apply: the rest of today, from 5 pm for tonight and the weekend's Friday.
+  function timeOk(e) {
+    var m = minutesOf(e), loose = e.all_day || m == null;
+    if (state.when === "tonight" || (state.when === "weekend" && parseYmd(e.local_date).getDay() === 5)) {
+      if (!loose && m < EVENING) return false;
+    }
+    // drop what already finished today (an hour's grace); multi-day runs stay
+    if (e.local_date === state.today && !loose && !e.ongoing && m < nyNowMinutes() - 60) return false;
+    return true;
+  }
+  function renderWhenChips() {
+    [["range-chips", ""], ["ma-range-chips", " small"]].forEach(function (cfg) {
       var box = clear($(cfg[0]));
-      RANGES.forEach(function (r) {
-        if (r.id === "custom" && !cfg[1]) return; // custom dates live on the list page
-        var b = el("button", r.label, "f-chip");
+      WHEN.forEach(function (w) {
+        if (w.id === "custom" && cfg[0] === "ma-range-chips" && state.when !== "custom") return;
+        var b = el("button", w.id === "custom" && state.when === "custom" ? customLabel() : w.label, "f-chip" + cfg[1]);
         b.type = "button";
-        b.setAttribute("aria-pressed", state.range === r.id ? "true" : "false");
-        b.addEventListener("click", function () {
-          if (r.id === "custom" && !state.from) { var cr = currentRange(); state.from = cr.from; state.to = cr.to; }
-          state.range = r.id;
-          syncControls();
-          if (validRange()) schedule(0);
-        });
+        b.setAttribute("aria-pressed", state.when === w.id ? "true" : "false");
+        b.addEventListener("click", function () { setWhen(w.id); });
         box.appendChild(b);
       });
     });
   }
+  function customLabel() {
+    if (!YMD.test(state.from) || !YMD.test(state.to)) return "Dates";
+    var o = { month: "short", day: "numeric" };
+    return state.from === state.to ? fmtDay(state.from, o) : fmtDay(state.from, o) + "\u2013" + fmtDay(state.to, o);
+  }
+  function setWhen(id) {
+    if (id === "custom" && !state.from) { var cr = currentRange(); state.from = cr.from; state.to = cr.to; }
+    state.when = id;
+    syncControls();
+    if (id === "custom") { $("custom-range").hidden = false; }
+    if (validRange()) schedule(0);
+  }
   function validRange() {
     var err = $("range-error");
-    if (state.range !== "custom") { err.hidden = true; return true; }
-    var ok = /^\d{4}-\d{2}-\d{2}$/.test(state.from) && /^\d{4}-\d{2}-\d{2}$/.test(state.to) && state.to >= state.from;
+    if (state.when !== "custom") { err.hidden = true; return true; }
+    var ok = YMD.test(state.from) && YMD.test(state.to) && state.to >= state.from;
     err.hidden = ok;
     err.textContent = ok ? "" : "Pick a start date and an end date that is the same or later.";
     return ok;
   }
+  function nearOn() { return !!(state.near && state.mi > 0); }
+  function miText() { return state.mi === 0.5 ? "\u00bd mi" : state.mi + " mi"; }
+  function nearText() { return nearOn() ? " \u00b7 within " + miText() + " of " + (state.near.label || "the chosen point") : ""; }
+  function sourcesOff() {
+    var srcs = (data && data.sources) || [];
+    return state.exclude.filter(function (x) { return srcs.some(function (s) { return s.slug === x; }); }).length;
+  }
+  // Every active filter, wherever it is set.
+  function filterCount() {
+    return (state.when !== "week" ? 1 : 0) + (state.free ? 1 : 0) + (state.cats.length ? 1 : 0) + (state.more ? 1 : 0) +
+      (sourcesOff() ? 1 : 0) + (nearOn() ? 1 : 0);
+  }
   function syncControls() {
-    renderRangeChips();
-    $("custom-range").hidden = state.range !== "custom";
+    renderWhenChips();
+    $("custom-range").hidden = state.when !== "custom";
     $("from-input").value = state.from;
     $("to-input").value = state.to;
-    $("free-toggle").setAttribute("aria-pressed", state.free ? "true" : "false");
+    ["free-toggle", "ma-free"].forEach(function (id) { $(id).setAttribute("aria-pressed", state.free ? "true" : "false"); });
     $("boroughs-toggle").setAttribute("aria-pressed", state.more ? "true" : "false");
-    $("m-free").setAttribute("aria-pressed", state.free ? "true" : "false");
-    $("m-more").setAttribute("aria-pressed", state.more ? "true" : "false");
-    $("ma-free").setAttribute("aria-pressed", state.free ? "true" : "false");
-    $("boroughs-note").textContent = state.more ? "All boroughs, including not listed" : "Manhattan, Brooklyn + unknown";
+    $("boroughs-note").textContent = state.more ? "All five boroughs, plus events with no borough listed" : "Manhattan, Brooklyn, plus events with no borough listed";
+    // the location filter set on the map is always visible (and removable) on the list too
+    $("near-box").hidden = !state.near;
+    if (state.near) $("near-chip").textContent = "Near " + (state.near.label || "the chosen point") + (state.mi > 0 ? " \u00b7 " + miText() : " \u00b7 any distance");
+    var n = filterCount();
+    [["filters-count", "filters-open"], ["ma-filters-count", "ma-filters"]].forEach(function (p) {
+      var badge = $(p[0]);
+      badge.hidden = n === 0; badge.textContent = n ? String(n) : "";
+      $(p[1]).setAttribute("aria-label", n ? "Filters, " + n + " active" : "Filters");
+    });
+    syncNear();
   }
-
   $("from-input").addEventListener("change", function (e) {
     state.from = e.target.value;
     if (state.to && state.to < state.from) { state.to = state.from; $("to-input").value = state.to; }
+    renderWhenChips();
     if (validRange()) schedule(0);
   });
-  $("to-input").addEventListener("change", function (e) { state.to = e.target.value; if (validRange()) schedule(0); });
-  $("free-toggle").addEventListener("click", function () { state.free = !state.free; syncControls(); schedule(0); });
+  $("to-input").addEventListener("change", function (e) { state.to = e.target.value; renderWhenChips(); if (validRange()) schedule(0); });
+  function toggleFree() { state.free = !state.free; syncControls(); schedule(0); }
+  $("free-toggle").addEventListener("click", toggleFree);
+  $("ma-free").addEventListener("click", toggleFree);
   $("boroughs-toggle").addEventListener("click", function () { state.more = !state.more; syncControls(); schedule(0); });
   $("clear-interests").addEventListener("click", function () { state.cats = []; renderInterests(); schedule(0); });
+  function clearNear() { state.near = null; state.mi = 0; state.pick = false; syncControls(); saveFilters(); render(); }
+  $("near-chip-x").addEventListener("click", clearNear);
+  $("near-chip").addEventListener("click", function () { setView("map"); });
+
+  // keep sticky day headings below the sticky filter bar
+  (function () {
+    var bar = $("bar");
+    function setH() { document.documentElement.style.setProperty("--barh", bar.offsetHeight + "px"); }
+    if (window.ResizeObserver) { var barRo = new ResizeObserver(setH); barRo.observe(bar); }
+    setH();
+  })();
 
   // ---------- list / map views ----------
   var LEAFLET = "https://unpkg.com/leaflet@1.9.4/dist/";
@@ -237,11 +353,12 @@
       .catch(function (e) { leafletP = null; throw e; });
     return leafletP;
   }
+  function baseUrl() { return location.pathname + location.search.replace(/([?&])e=[^&]*&?/, "$1").replace(/[?&]$/, ""); }
   function setView(v) {
-    if (v === "map" && state.view !== "map") { try { history.pushState({ f: 1 }, "", "#map"); } catch (_) {} }
+    if (v === "map" && state.view !== "map") { try { history.pushState({ f: 1 }, "", baseUrl() + "#map"); } catch (_) {} }
     else if (v !== "map" && state.view === "map") {
       if (history.state && history.state.f) { history.back(); return; }
-      try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
+      try { history.replaceState(null, "", baseUrl()); } catch (_) {}
     }
     state.view = v;
     renderView();
@@ -249,6 +366,7 @@
   window.addEventListener("popstate", function () {
     var v = location.hash === "#map" ? "map" : "list";
     if (v !== state.view) { state.view = v; renderView(); }
+    syncDetailToUrl();
   });
   function renderView() {
     var isMap = state.view === "map";
@@ -260,13 +378,13 @@
     var pg = document.querySelector(".feed-page"); if (pg) pg.inert = isMap;
     if (isMap && !was) setTimeout(function () { $("ma-back").focus(); }, 0);
     if (!isMap && was) setTimeout(function () { $("tab-map").focus(); }, 0);
-    if (isMap && data) renderMap();
+    if (isMap) { if (data) renderMap(); else $("map-note").textContent = "Loading events\u2026"; }
   }
   $("tab-list").addEventListener("click", function () { setView("list"); });
   $("tab-map").addEventListener("click", function () { setView("map"); });
   $("ma-back").addEventListener("click", function () { setView("list"); });
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && state.view === "map" && !document.querySelector("dialog[open]") && !(window.L && map && map._popup && map._popup.isOpen && map._popup.isOpen())) setView("list");
+    if (e.key === "Escape" && state.view === "map" && !document.querySelector("dialog[open]") && !document.querySelector(".leaflet-popup")) setView("list");
   });
 
   // ---------- map app: full-screen map, anchored mini cards, a sheet that follows the viewport ----------
@@ -276,21 +394,22 @@
     var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
     return 2 * R * Math.asin(Math.sqrt(h));
   }
-  function nearOn() { return !!(state.near && state.mi > 0); }
+  // Events after the client-side rules (time of day, distance).
   function visible() {
-    var events = (data && data.events) || [];
+    var events = ((data && data.events) || []).filter(timeOk);
     if (!nearOn()) return events;
     return events.filter(function (e) {
       return e.lat != null && e.lng != null && miles(state.near, { lat: Number(e.lat), lng: Number(e.lng) }) <= state.mi;
     });
   }
-  function nearText() { return nearOn() ? " \u00b7 within " + (state.mi === 0.5 ? "\u00bd" : state.mi) + " mi of " + (state.near.label || "the chosen point") : ""; }
+  var noteLock = 0; // a status message (location, search) stays up briefly before the coverage note returns
+  function mapNote(msg) { $("map-note").textContent = msg; noteLock = Date.now() + 5000; }
   function isMobile() { return window.matchMedia("(max-width: 899px)").matches; }
-  function maFilterCount() {
-    return (state.free ? 1 : 0) + (state.more ? 1 : 0) + (state.cats.length ? 1 : 0) + (state.range !== "7" ? 1 : 0) +
-      (state.exclude.length && data && data.sources && data.sources.some(function (s) { return state.exclude.indexOf(s.slug) !== -1; }) ? 1 : 0);
+  function setNear(pt, defaultMi) {
+    state.near = pt; state.pick = false;
+    if (!state.mi && defaultMi) state.mi = defaultMi;
+    syncControls(); saveFilters(); render();
   }
-  function setNear(pt) { state.near = pt; state.pick = false; syncNear(); render(); }
   function syncNear() {
     $("near-radius").hidden = !state.near;
     Array.prototype.forEach.call($("near-radius").querySelectorAll("button[data-mi]"), function (b) {
@@ -300,23 +419,18 @@
     Array.prototype.forEach.call($("basemaps").querySelectorAll("button"), function (b) {
       b.setAttribute("aria-pressed", String(b.getAttribute("data-base") === state.base));
     });
-    $("ma-free").setAttribute("aria-pressed", state.free ? "true" : "false");
-    var n = maFilterCount(), badge = $("ma-filters-count");
-    badge.hidden = n === 0; badge.textContent = String(n);
   }
   Array.prototype.forEach.call($("near-radius").querySelectorAll("button[data-mi]"), function (b) {
-    b.addEventListener("click", function () { state.mi = Number(b.getAttribute("data-mi")); syncNear(); render(); });
+    b.addEventListener("click", function () { state.mi = Number(b.getAttribute("data-mi")); syncControls(); saveFilters(); render(); });
   });
-  $("near-clear").addEventListener("click", function () { state.near = null; state.mi = 0; state.pick = false; syncNear(); render(); });
-  $("ma-free").addEventListener("click", function () { state.free = !state.free; syncControls(); schedule(0); });
+  $("near-clear").addEventListener("click", clearNear);
   $("near-here").addEventListener("click", function () {
-    if (!navigator.geolocation) { $("map-note").textContent = "Your browser can't share its location."; return; }
+    if (!navigator.geolocation) { mapNote("Your browser can't share its location."); return; }
     $("map-note").textContent = "Finding your location\u2026";
     navigator.geolocation.getCurrentPosition(function (pos) {
-      state.mi = state.mi || 1;
-      setNear({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: "your location" });
+      setNear({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: "your location" }, 1);
     }, function () {
-      $("map-note").textContent = "Couldn't get your location. Search an address or drop a pin instead.";
+      mapNote("Couldn't get your location. Search an address or drop a pin instead.");
     }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
   });
   $("near-form").addEventListener("submit", function (ev) {
@@ -331,21 +445,10 @@
         var c = f && f.geometry && f.geometry.coordinates;
         if (!c) throw new Error("none");
         $("near-addr").blur();
-        setNear({ lat: c[1], lng: c[0], label: (f.properties && (f.properties.label || f.properties.name)) || q });
+        setNear({ lat: c[1], lng: c[0], label: (f.properties && (f.properties.label || f.properties.name)) || q }, 1);
       })
-      .catch(function () { $("map-note").textContent = "Couldn't find that address. Try a street address in NYC."; });
+      .catch(function () { mapNote("Couldn't find that address. Try a street address in NYC."); });
   });
-  // filters dialog (opened from the map app's top bar)
-  var mf = $("mfilters");
-  $("ma-filters").addEventListener("click", function () { if (mf.showModal) mf.showModal(); else mf.setAttribute("open", ""); });
-  function closeMf() { if (mf.close) mf.close(); else mf.removeAttribute("open"); }
-  $("mf-close").addEventListener("click", closeMf);
-  $("mf-done").addEventListener("click", closeMf);
-  $("m-sources").addEventListener("click", function () { closeMf(); $("filters-open").click(); });
-  $("m-free").addEventListener("click", function () { state.free = !state.free; syncControls(); schedule(0); });
-  $("m-more").addEventListener("click", function () { state.more = !state.more; syncControls(); schedule(0); });
-  $("m-clear-interests").addEventListener("click", function () { state.cats = []; renderInterests(); schedule(0); });
-  mf.addEventListener("click", function (ev) { if (ev.target === mf) closeMf(); });
 
   // ---------- basemaps (OSM only; Light/Dark restyle the tiles with CSS) ----------
   var OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -373,15 +476,8 @@
 
   // ---------- pins, clusters, mini cards ----------
   var cluster = null, markers = {}, groupsByKey = {}, selKey = null, lastSig = "", controlsAdded = false;
-  function isFreeEv(e) { return e.price_tier === "free" || e.price_tier === "free_rsvp" || e.price_tier === "donation" || e.price_tier === "free_w_purchase"; }
   function placeKind(g) { var f = g.ev.filter(isFreeEv).length; return f === g.ev.length ? "free" : f === 0 ? "paid" : "mix"; }
-  function shortTime(e) {
-    if (e.all_day) return "All day";
-    if (!e.local_time) return "TBA";
-    var p = e.local_time.split(":"), h = +p[0], m = p[1] || "00";
-    return (h % 12 || 12) + (m === "00" ? "" : ":" + m) + (h < 12 ? "a" : "p");
-  }
-  function pinLabel(g) { return g.ev.length > 1 ? g.ev.length + " events" : shortTime(g.ev[0]); }
+  function pinLabel(g) { return g.ev.length > 1 ? g.ev.length + " events" : timeText(g.ev[0], true); }
   function pinIcon(L, g, on) {
     // a pill (time, or the count for a venue with several dates) coloured by price; its pointer sits on the exact coordinate
     return L.divIcon({
@@ -396,9 +492,15 @@
     var size = n > 99 ? 56 : n > 24 ? 48 : 40;
     return L.divIcon({ className: "", html: '<div class="f-cluster" style="width:' + size + "px;height:" + size + 'px">' + n + "</div>", iconSize: [size, size] });
   }
-  function whenText(e) {
-    var rel = relDay(e.local_date);
-    return (rel ? rel + " \u00b7 " : "") + fmtDay(e.local_date, { weekday: "short", month: "short", day: "numeric" }) + " \u00b7 " + fmtTime(e);
+  function detailLink(e, text, cls) {
+    var a = el("a", text, cls);
+    a.href = "?e=" + encodeURIComponent(e.id);
+    a.addEventListener("click", function (ev) {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button > 0) return; // let new-tab clicks through
+      ev.preventDefault();
+      openDetail(e, true);
+    });
+    return a;
   }
   function miniCard(e) {
     var c = el("div", null, "f-mc");
@@ -406,10 +508,7 @@
     top.appendChild(el("span", whenText(e), "w"));
     top.appendChild(priceBadge(e));
     c.appendChild(top);
-    var a = el("a", e.title, "t");
-    if (!safeHref(a, e.url)) a = el("span", e.title, "t");
-    c.appendChild(a);
-    if (e.source_name) c.appendChild(el("span", e.source_name, "s"));
+    c.appendChild(detailLink(e, e.title, "t"));
     return c;
   }
   function placeSub(g) {
@@ -420,7 +519,7 @@
     var box = el("div", null, "f-tipc");
     box.appendChild(el("strong", g.ev[0].venue_name || "Event location"));
     g.ev.slice(0, 2).forEach(function (e) {
-      box.appendChild(el("span", fmtDay(e.local_date, { weekday: "short" }) + " " + fmtTime(e) + " \u00b7 " + e.title, "ln"));
+      box.appendChild(el("span", fmtDay(e.local_date, { weekday: "short" }) + " " + timeText(e) + " \u00b7 " + e.title));
     });
     if (g.ev.length > 2) box.appendChild(el("span", "+" + (g.ev.length - 2) + " more \u00b7 click for details", "more"));
     return box;
@@ -443,8 +542,7 @@
       foot.appendChild(b);
     }
     var d = el("a", "Directions \u2197", "f-link");
-    d.href = "https://www.google.com/maps/dir/?api=1&destination=" + g.lat + "," + g.lng;
-    d.target = "_blank"; d.rel = "noopener noreferrer";
+    d.href = mapsHref(g.ev[0], true); d.target = "_blank"; d.rel = "noopener noreferrer";
     foot.appendChild(d);
     box.appendChild(foot);
     return box;
@@ -468,7 +566,7 @@
         }
         btn("Use my location", "\u25ce", function () { $("near-here").click(); });
         btn("Show all places", "\u2922", fitAll);
-        var pin = btn("Drop a pin to search around", "\u2316", function (a) {
+        btn("Drop a pin to search around", "\u2316", function (a) {
           state.pick = !state.pick;
           a.classList.toggle("on", state.pick);
           map.getContainer().style.cursor = state.pick ? "crosshair" : "";
@@ -489,8 +587,7 @@
       if (bb) { map.fitBounds(bb, { paddingTopLeft: padTL, paddingBottomRight: padBR }); return; }
     }
     var pts = Object.keys(groupsByKey).map(function (k) { return [groupsByKey[k].lat, groupsByKey[k].lng]; });
-    if (state.near && !pts.length) map.setView([state.near.lat, state.near.lng], 14);
-    else if (state.near && !nearOn()) map.setView([state.near.lat, state.near.lng], 14);
+    if (state.near && (!pts.length || !nearOn())) map.setView([state.near.lat, state.near.lng], 14);
     else if (pts.length) map.fitBounds(pts, { paddingTopLeft: padTL, paddingBottomRight: padBR, maxZoom: 15 });
     else map.setView([40.73, -73.95], 11);
   }
@@ -544,16 +641,13 @@
       var hs = heights();
       sheetEl.style.height = Math.max(hs[0], Math.min(hs[2], startH + (startY - e.clientY))) + "px";
     });
-    function end(e) {
+    function end() {
       if (!dragging) return;
       dragging = false;
       sheetEl.classList.remove("drag");
       var hs = heights(), cur = sheetEl.offsetHeight, idx = 0;
-      if (moved < 6) { // a tap cycles through the sizes
-        idx = (SNAPS.indexOf(sheetEl.getAttribute("data-snap")) + 1) % 3;
-      } else {
-        var best = 1e9; hs.forEach(function (h, i) { if (Math.abs(h - cur) < best) { best = Math.abs(h - cur); idx = i; } });
-      }
+      if (moved < 6) idx = (SNAPS.indexOf(sheetEl.getAttribute("data-snap")) + 1) % 3; // a tap cycles through the sizes
+      else { var best = 1e9; hs.forEach(function (h, i) { if (Math.abs(h - cur) < best) { best = Math.abs(h - cur); idx = i; } }); }
       setSnap(SNAPS[idx]);
     }
     grab.addEventListener("pointerup", end);
@@ -617,23 +711,23 @@
 
   function renderMap() {
     var events = visible();
-    var all = (data && data.events) || [];
+    var all = ((data && data.events) || []).filter(timeOk);
     var located = events.filter(function (e) { return e.lat != null && e.lng != null; });
     var unlocated = events.length - located.length;
     var bits = [];
-    if (nearOn()) bits.push("Within " + (state.mi === 0.5 ? "\u00bd" : state.mi) + " mi of " + (state.near.label || "the point"));
+    if (nearOn()) bits.push("Within " + miText() + " of " + (state.near.label || "the point"));
     if (!nearOn() && unlocated) bits.push(unlocated + " without a known location are only in the list");
     if (nearOn() && all.length > events.length) bits.push((all.length - events.length) + " outside the radius or without a location");
-    if (!state.pick) $("map-note").textContent = bits.join(" \u00b7 ");
+    if (!state.pick && Date.now() > noteLock) $("map-note").textContent = bits.join(" \u00b7 ");
     loadLeaflet().then(function (L) {
       if (state.view !== "map") return;
       if (!map) {
-        map = L.map("map", { maxZoom: 19, zoomControl: false, attributionControl: false, scrollWheelZoom: true, tap: true }).setView([40.73, -73.95], 11);
+        map = L.map("map", { maxZoom: 19, zoomControl: false, attributionControl: false, scrollWheelZoom: true }).setView([40.73, -73.95], 11);
         cluster = L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 44, spiderfyOnMaxZoom: true, iconCreateFunction: function (c) { return clusterIcon(L, c); } });
         map.addLayer(cluster);
         nearLayer = L.layerGroup().addTo(map);
         map.on("click", function (ev) {
-          if (state.pick) setNear({ lat: ev.latlng.lat, lng: ev.latlng.lng, label: "the dropped pin" });
+          if (state.pick) setNear({ lat: ev.latlng.lat, lng: ev.latlng.lng, label: "the dropped pin" }, 1);
         });
         map.on("moveend", function () { updatePanel(false); });
         addMapControls(L);
@@ -664,9 +758,7 @@
       var padBottom = isMobile() ? 200 : 20;
       order.forEach(function (k) {
         var g = groupsByKey[k], n = g.ev.length;
-        var m = L.marker([g.lat, g.lng], {
-          icon: pinIcon(L, g, k === selKey), evCount: n, keyboard: true, riseOnHover: true
-        });
+        var m = L.marker([g.lat, g.lng], { icon: pinIcon(L, g, k === selKey), evCount: n, keyboard: true, riseOnHover: true });
         m.on("add", function () {
           var node = m.getElement();
           if (node) node.setAttribute("aria-label", (g.ev[0].venue_name || "Event location") + ", " + n + (n === 1 ? " event" : " events"));
@@ -697,7 +789,7 @@
     });
   }
 
-  // ---------- sources sheet ----------
+  // ---------- filters sheet (interests, boroughs, map style, sources) ----------
   var sheet = $("sheet");
   function setExclude(list) { state.exclude = list; saveExclude(); renderSources(); schedule(150); }
   function renderSources() {
@@ -718,35 +810,204 @@
       });
       lab.appendChild(cb);
       lab.appendChild(span(s.name, "nm"));
-      if (s.stale) lab.appendChild(span("may be stale", "f-hint"));
       lab.appendChild(span(String(s.count), "n"));
       li.appendChild(lab);
       list.appendChild(li);
       if (focused === s.slug) cb.focus(); // keep keyboard focus when the list is rebuilt after a toggle
     });
-    var off = state.exclude.filter(function (x) { return srcs.some(function (s) { return s.slug === x; }); }).length;
-    var badge = $("filters-count");
-    badge.hidden = off === 0;
-    badge.textContent = off ? String(off) : "";
-    $("filters-open").setAttribute("aria-label", off ? "Filters, " + off + (off === 1 ? " source" : " sources") + " hidden" : "Filters");
-    var n = data && data.events ? data.events.length : 0;
-    $("sheet-done").textContent = n ? "Show " + n + (n === 1 ? " date" : " dates") : "Show events";
+    var off = sourcesOff();
+    $("src-off").textContent = off ? off + " hidden" : "";
+    var n = visible().length;
+    $("sheet-done").textContent = data ? "Show " + n + (n === 1 ? " event" : " events") : "Show events";
   }
-  $("filters-open").addEventListener("click", function () {
-    if (sheet.showModal) sheet.showModal(); else sheet.setAttribute("open", "");
-  });
-  function closeSheet() { if (sheet.close) sheet.close(); else sheet.removeAttribute("open"); }
-  $("sheet-close").addEventListener("click", closeSheet);
-  $("sheet-done").addEventListener("click", closeSheet);
+  function openSheet() { openDlg(sheet); }
+  $("filters-open").addEventListener("click", openSheet);
+  $("ma-filters").addEventListener("click", openSheet);
+  $("sheet-close").addEventListener("click", function () { closeDlg(sheet); });
+  $("sheet-done").addEventListener("click", function () { closeDlg(sheet); });
   // a click on the dimmed backdrop (the dialog element itself, outside the panel) closes it
-  sheet.addEventListener("click", function (e) { if (e.target === sheet) closeSheet(); });
+  sheet.addEventListener("click", function (e) { if (e.target === sheet) closeDlg(sheet); });
   $("src-all").addEventListener("click", function () { setExclude([]); });
   $("src-none").addEventListener("click", function () { setExclude(((data && data.sources) || []).map(function (s) { return s.slug; })); });
-  $("sheet-reset").addEventListener("click", function () { setExclude([]); });
+  $("sheet-reset").addEventListener("click", function () {
+    state.cats = []; state.more = false; state.free = false; state.when = "week"; state.near = null; state.mi = 0;
+    state.exclude = []; saveExclude();
+    syncControls(); renderInterests(); renderSources(); schedule(0);
+  });
+
+  // ---------- event detail (?e=<id>): a full-height sheet on phones, a side panel on desktop ----------
+  var dlg = $("detail"), detailId = null, detailPushed = false, dmap = null;
+  function seriesDates(e) {
+    // the dates of this event's series that the current response holds
+    if (!e.series_id || !data) return [];
+    return data.events.filter(function (x) { return x.series_id === e.series_id; });
+  }
+  function openDetail(e, push, dates) {
+    detailId = e.id;
+    if (push) {
+      try { history.pushState({ d: e.id, f: history.state && history.state.f }, "", "?e=" + encodeURIComponent(e.id) + location.hash); detailPushed = true; } catch (_) {}
+    }
+    renderDetail(e, dates || seriesDates(e));
+    openDlg(dlg);
+    $("d-body").scrollTop = 0;
+  }
+  function closeDetail(fromHistory) {
+    if (!fromHistory && detailPushed && history.state && history.state.d) { history.back(); return; }
+    if (!fromHistory) { try { history.replaceState(history.state && history.state.f ? { f: 1 } : null, "", baseUrl() + location.hash); } catch (_) {} }
+    detailId = null; detailPushed = false;
+    closeDlg(dlg);
+  }
+  $("d-close").addEventListener("click", function () { closeDetail(false); });
+  dlg.addEventListener("cancel", function (ev) { ev.preventDefault(); closeDetail(false); });
+  dlg.addEventListener("click", function (ev) { if (ev.target === dlg) closeDetail(false); });
+  function urlEventId() { var m = /[?&]e=([^&#]+)/.exec(location.search); return m ? decodeURIComponent(m[1]) : null; }
+  function syncDetailToUrl() {
+    var id = urlEventId();
+    if (!id) { if (dlg.open) closeDetail(true); return; }
+    if (dlg.open && id === detailId) return;
+    var hit = data && data.events.filter(function (x) { return x.id === id; })[0];
+    if (hit) openDetail(hit, false);
+    else fetchDetail(id);
+  }
+  function fetchDetail(id) {
+    detailId = id;
+    var body = clear($("d-body")); clear($("d-foot"));
+    $("d-kicker").textContent = "";
+    body.appendChild(el("div", null, "f-skel"));
+    openDlg(dlg);
+    fetch(API + "?id=" + encodeURIComponent(id), { headers: { Accept: "application/json" } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (detailId !== id) return;
+        if (!j || !j.ok || !j.event) return detailGone();
+        if (j.categories && (!data || !data.categories)) detailCats = j.categories;
+        var dates = (j.dates || []).map(function (d) { return Object.assign({}, j.event, d); });
+        renderDetail(j.event, dates);
+      })
+      .catch(function () { if (detailId === id) detailGone("Couldn\u2019t load this event. Check your connection and try again."); });
+  }
+  var detailCats = null;
+  function detailGone(msg) {
+    var body = clear($("d-body")); clear($("d-foot"));
+    $("d-kicker").textContent = "";
+    body.appendChild(el("h2", "This event is no longer listed", "f-d-title"));
+    body.appendChild(el("p", msg || "It may have ended, been cancelled, or been removed by its source.", "f-d-text"));
+  }
+  function catLabels(e) {
+    var by = catIndex(data && data.categories ? null : detailCats).by, seen = {}, out = [];
+    (e.cats || []).forEach(function (s) {
+      var c = by[s], t = c ? c.label : s.split("/").pop();
+      if (!seen[t]) { seen[t] = 1; out.push(t); }
+    });
+    return out;
+  }
+  function thumbSrc(url, w) {
+    if (typeof url !== "string" || url.indexOf("https://") !== 0) return null;
+    // Squarespace CDN URLs carry a ?format=1500w size hint; ask for a smaller rendition
+    return url.replace(/^(https:\/\/images\.squarespace-cdn\.com\/[^?#]*\?(?:[^#]*&)?format=)\d+w/, "$1" + w + "w");
+  }
+  function imgNode(src, size, cls) {
+    var box = el("div", null, cls);
+    var img = document.createElement("img");
+    img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.referrerPolicy = "no-referrer";
+    if (size) { img.width = size; img.height = size; }
+    img.addEventListener("error", function () { if (box.parentNode) box.parentNode.removeChild(box); });
+    img.src = src;
+    box.appendChild(img);
+    return box;
+  }
+  function section(label, node) {
+    var s = el("section", null, "f-d-sec");
+    s.appendChild(el("h3", label, "f-label"));
+    s.appendChild(node);
+    return s;
+  }
+  function renderDetail(e, dates) {
+    var body = clear($("d-body")), foot = clear($("d-foot"));
+    dlg.className = "f-sheet f-detail t-" + tierOf(e);
+    $("d-kicker").textContent = relDay(e.local_date) || fmtDay(e.local_date, { weekday: "long" });
+    var src = thumbSrc(e.image_url, 750);
+    if (src) body.appendChild(imgNode(src, 0, "f-d-img"));
+    body.appendChild(el("h2", (dates.length > 1 && e.series_title) || e.title, "f-d-title")).id = "d-title";
+    var top = el("div", null, "f-d-top");
+    top.appendChild(el("p", whenText(e), "f-d-when"));
+    top.appendChild(priceBadge(e));
+    body.appendChild(top);
+
+    if (dates.length > 1) {
+      var ul = el("ul", null, "f-d-dates");
+      dates.forEach(function (o) {
+        var li = el("li", null, o.id === e.id ? "on" : "");
+        li.appendChild(span(fmtDay(o.local_date, { weekday: "short", month: "short", day: "numeric" }), "d"));
+        li.appendChild(span(timeText(o), "t"));
+        ul.appendChild(li);
+      });
+      body.appendChild(section(dates.length + " dates", ul));
+    }
+
+    var where = el("div", null, "f-d-where");
+    var main = e.venue_name || e.address || e.borough;
+    if (!main) where.appendChild(el("p", "Location not listed", "f-addr"));
+    else {
+      where.appendChild(el("p", main, "f-venue"));
+      var sub = [];
+      if (e.venue_name && e.address) sub.push(e.address);
+      if (e.borough && main !== e.borough && !(e.address && e.address.toLowerCase().indexOf(e.borough.toLowerCase()) !== -1)) sub.push(e.borough);
+      if (sub.length) where.appendChild(el("p", sub.join(" \u00b7 "), "f-addr"));
+      var mh = mapsHref(e, false);
+      if (mh) { var ma = el("a", "Open in Maps \u2197", "f-map"); safeHref(ma, mh); where.appendChild(ma); }
+    }
+    if (e.lat != null && e.lng != null) { var mm = el("div", null, "f-d-map"); mm.id = "d-map"; mm.setAttribute("aria-hidden", "true"); where.appendChild(mm); }
+    body.appendChild(section("Where", where));
+
+    if (e.summary) body.appendChild(section("About", el("p", e.summary, "f-d-text")));
+    var cats = catLabels(e);
+    if (cats.length) {
+      var tags = el("ul", null, "f-tags");
+      cats.forEach(function (l) { tags.appendChild(el("li", l, "f-chipx f-cat")); });
+      body.appendChild(section("Interests", tags));
+    }
+    var via = el("p", null, "f-d-via");
+    via.appendChild(document.createTextNode("via " + (e.source_name || "the source")));
+    if (e.link_external) via.appendChild(el("span", " \u00b7 the link leaves the source\u2019s own site (" + (e.link_host || "another site") + ")", "f-ext"));
+    body.appendChild(via);
+
+    var share = el("button", "Share", "f-btn");
+    share.type = "button";
+    share.addEventListener("click", function () { shareEvent(e); });
+    foot.appendChild(share);
+    var dh = mapsHref(e, true);
+    if (dh) { var da = el("a", "Directions", "f-btn"); safeHref(da, dh); foot.appendChild(da); }
+    var go = el("a", "Details \u2197", "f-go");
+    if (safeHref(go, e.url)) { go.setAttribute("aria-label", "Details at " + (e.source_name || "the source") + " (opens a new tab)"); foot.appendChild(go); }
+
+    drawDetailMap(e);
+  }
+  function drawDetailMap(e) {
+    if (dmap) { dmap.remove(); dmap = null; }
+    if (e.lat == null || e.lng == null) return;
+    loadLeaflet().then(function (L) {
+      var box = $("d-map");
+      if (!box || detailId !== e.id) return;
+      var pt = [Number(e.lat), Number(e.lng)];
+      dmap = L.map(box, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, touchZoom: false, boxZoom: false, keyboard: false }).setView(pt, 15);
+      L.tileLayer(OSM_URL, BASES[state.base].opts).addTo(dmap);
+      L.marker(pt, { interactive: false, keyboard: false, icon: L.divIcon({ className: "f-pinwrap", html: '<div class="f-pill ' + tierOf(e).replace("unlisted", "mix") + '">' + timeText(e, true) + "</div>", iconSize: [0, 0], iconAnchor: [0, 0] }) }).addTo(dmap);
+    }).catch(function () { var b = $("d-map"); if (b) b.hidden = true; });
+  }
+  function shareEvent(e) {
+    var url = location.origin + location.pathname + "?e=" + encodeURIComponent(e.id);
+    if (navigator.share) {
+      navigator.share({ title: e.title, text: whenText(e), url: url }).catch(function () {});
+      return;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () { toast("Link copied"); }, function () { toast(url); });
+    } else toast(url);
+  }
 
   // ---------- fetching ----------
-  function schedule(ms) { clearTimeout(timer); timer = setTimeout(load, ms); }
-
+  function schedule(ms) { saveFilters(); clearTimeout(timer); timer = setTimeout(load, ms); }
   function query() {
     var r = currentRange();
     var q = ["from=" + encodeURIComponent(r.from), "to=" + encodeURIComponent(r.to),
@@ -756,7 +1017,6 @@
     if (state.exclude.length) q.push("exclude=" + encodeURIComponent(state.exclude.join(",")));
     return q.join("&");
   }
-
   function load() {
     var mine = ++seq;
     showLoading();
@@ -785,7 +1045,7 @@
     setBusy(true);
     $("summary").textContent = "Loading events\u2026";
     var box = clear($("results"));
-    for (var i = 0; i < 4; i++) box.appendChild(el("div", null, "f-skel")).style.marginTop = "10px";
+    for (var i = 0; i < 5; i++) box.appendChild(el("div", null, "f-skel"));
   }
   function stateBox(cls, title, text, actions) {
     var box = el("div", null, "f-state " + cls);
@@ -804,23 +1064,22 @@
   function showError(err) {
     setBusy(false);
     $("summary").textContent = "";
+    var msg = "Something went wrong fetching the listings. " + (err && err.message ? "(" + err.message + ")" : "");
     var box = clear($("results"));
-    box.appendChild(stateBox("error", "Couldn\u2019t load events",
-      "Something went wrong fetching the listings. " + (err && err.message ? "(" + err.message + ")" : ""),
-      [{ label: "Try again", fn: function () { load(); } }]));
-    $("results").querySelector("button").focus();
+    box.appendChild(stateBox("error", "Couldn\u2019t load events", msg, [{ label: "Try again", fn: function () { load(); } }]));
+    if (state.view === "map") $("map-note").textContent = "Couldn\u2019t load events. " + (err && err.message ? "(" + err.message + ")" : "");
+    else $("results").querySelector("button").focus();
   }
   function showEmpty() {
     var actions = [];
-    if (state.cats.length) actions.push({ label: "Clear interests", fn: function () { state.cats = []; renderInterests(); schedule(0); } });
-    if (state.free) actions.push({ label: "Show paid too", fn: function () { state.free = false; syncControls(); schedule(0); } });
-    if (state.exclude.length) actions.push({ label: "Show all sources", fn: function () { setExclude([]); } });
-    if (!state.more) actions.push({ label: "More boroughs", fn: function () { state.more = true; syncControls(); schedule(0); } });
-    if (state.range === "7" || state.range === "30") {
-      var next = state.range === "7" ? "30" : "90";
-      actions.push({ label: next === "30" ? "Look 30 days out" : "Look 3 months out", fn: function () { state.range = next; syncControls(); schedule(0); } });
-    }
-    return stateBox("empty", "Nothing matches yet", "No events in this range with these filters. Try widening them.", actions);
+    if (state.near) actions.push({ label: "Clear location", fn: clearNear });
+    if (state.cats.length) actions.push({ label: "Clear interests", fn: function () { state.cats = []; renderInterests(); syncControls(); schedule(0); } });
+    if (state.free) actions.push({ label: "Show paid too", fn: toggleFree });
+    if (sourcesOff()) actions.push({ label: "Show all sources", fn: function () { setExclude([]); syncControls(); } });
+    if (!state.more) actions.push({ label: "All boroughs", fn: function () { state.more = true; syncControls(); schedule(0); } });
+    if (state.when !== "week" && state.when !== "custom") actions.push({ label: "Show the whole week", fn: function () { setWhen("week"); } });
+    else actions.push({ label: "Look 30 days out", fn: function () { state.from = state.today; state.to = addDays(state.today, 29); setWhen("custom"); } });
+    return stateBox("empty", "Nothing matches yet", "No events for these dates and filters. Try widening them.", actions);
   }
 
   // ---------- rendering ----------
@@ -828,22 +1087,23 @@
     setBusy(false);
     renderUpdated();
     renderInterests();
+    syncControls();
     renderSources();
-    syncNear();
     renderView();
     var events = visible();
     var groups = groupSeries(events);
     var box = clear($("results"));
     var r = currentRange();
-    var rangeText = fmtDay(r.from, { month: "short", day: "numeric" }) + " \u2013 " + fmtDay(r.to, { month: "short", day: "numeric" });
+    var o = { weekday: "short", month: "short", day: "numeric" };
+    var rangeText = r.from === r.to ? fmtDay(r.from, o) : fmtDay(r.from, o) + " \u2013 " + fmtDay(r.to, o);
+    if (state.when === "tonight") rangeText += ", from 5 pm";
     if (!groups.length) {
       $("summary").textContent = "0 events \u00b7 " + rangeText + nearText();
       box.appendChild(showEmpty());
       return;
     }
-    $("summary").textContent = events.length + (events.length === 1 ? " date" : " dates") + " across " + groups.length +
-      (groups.length === 1 ? " listing" : " listings") + " \u00b7 " + rangeText + (data.truncated ? " \u00b7 showing the first " + events.length : "");
-
+    $("summary").textContent = groups.length + (groups.length === 1 ? " event" : " events") + " \u00b7 " + rangeText + nearText() +
+      (data.truncated ? " \u00b7 showing the first " + events.length + " dates" : "");
     var day = null, list = null;
     groups.forEach(function (g) {
       var d = g.occ[0].local_date;
@@ -863,18 +1123,14 @@
       li.appendChild(card(g));
       list.appendChild(li);
     });
-    if (data.truncated) box.appendChild(el("p", "More events match than can be shown. Narrow the date range or add filters.", "f-hint"));
+    if (data.truncated) box.appendChild(el("p", "More events match than can be shown. Narrow the dates or add filters.", "f-hint"));
+    if (urlEventId() && !dlg.open) syncDetailToUrl();
   }
-
   function renderUpdated() {
     var srcs = (data.sources || []).filter(function (s) { return s.last_success_at; });
-    var node = $("updated");
-    if (!srcs.length) { node.textContent = ""; return; }
     var newest = srcs.map(function (s) { return new Date(s.last_success_at).getTime(); }).filter(function (t) { return !isNaN(t); })
       .sort(function (a, b) { return b - a; })[0];
-    node.textContent = newest ? "Updated " + ago(newest) : "";
-    var stale = (data.sources || []).filter(function (s) { return s.stale; }).map(function (s) { return s.name; });
-    if (stale.length) node.textContent += " \u00b7 may be out of date: " + stale.join(", ");
+    $("updated").textContent = newest ? "Updated " + ago(newest) : "";
   }
   function ago(t) {
     var mins = Math.round((Date.now() - t) / 60000);
@@ -892,214 +1148,39 @@
     events.forEach(function (e) {
       if (e.series_id) {
         var g = bySeries[e.series_id];
-        if (!g) { g = bySeries[e.series_id] = { key: e.series_id, series: true, title: e.series_title || e.title, occ: [] }; groups.push(g); }
+        if (!g) { g = bySeries[e.series_id] = { key: e.series_id, title: e.series_title || e.title, occ: [] }; groups.push(g); }
         g.occ.push(e);
-      } else {
-        groups.push({ key: e.id, series: false, title: e.title, occ: [e] });
-      }
+      } else groups.push({ key: e.id, title: e.title, occ: [e] });
     });
-    // A series is only "recurring" when more than one of its dates is in this response (i.e. within the
-    // selected range and filters). A lone date is shown as an ordinary event, with its own title.
-    groups.forEach(function (g) {
-      if (g.occ.length < 2) { g.series = false; g.title = g.occ[0].title; }
-    });
+    // a lone date of a series is shown as an ordinary event, with its own title
+    groups.forEach(function (g) { if (g.occ.length < 2) g.title = g.occ[0].title; });
     return groups;
   }
 
-  function titleNode(text, url, cls) {
-    var h = el("h3", null, cls || "f-title");
-    var a = el("a", text);
-    if (safeHref(a, url)) h.appendChild(a); else h.appendChild(document.createTextNode(text));
-    return h;
-  }
-
-  function catLabels(e) {
-    var by = catIndex().by, seen = {}, out = [];
-    (e.cats || []).forEach(function (s) {
-      var c = by[s];
-      var t = c ? c.label : s;
-      if (!seen[t]) { seen[t] = 1; out.push(t); }
-    });
-    return out;
-  }
-
-  // Hotlinked thumbnail: https only, one image per card, small rendered size, removed again if it fails to load.
-  // Squarespace CDN URLs carry a ?format=1500w size hint; ask for a small rendition instead of the full image.
-  function thumbSrc(url) {
-    if (typeof url !== "string" || url.indexOf("https://") !== 0) return null;
-    return url.replace(/^(https:\/\/images\.squarespace-cdn\.com\/[^?#]*\?(?:[^#]*&)?format=)\d+w/, "$1300w");
-  }
-  function thumb(g) {
-    var src = null;
-    for (var i = 0; i < g.occ.length && !src; i++) src = thumbSrc(g.occ[i].image_url);
-    if (!src) return null;
-    var box = el("div", null, "f-thumb");
-    var img = document.createElement("img");
-    img.alt = "";
-    img.width = 96; img.height = 96;
-    img.loading = "lazy"; img.decoding = "async"; img.referrerPolicy = "no-referrer";
-    img.addEventListener("error", function () { if (box.parentNode) box.parentNode.removeChild(box); });
-    img.src = src;
-    box.appendChild(img);
-    return box;
-  }
-
-  function shortDay(o) { return fmtDay(o.local_date, { weekday: "short", month: "short", day: "numeric" }); }
-  function md(ymd) { var p = ymd.split("-"); return (+p[1]) + "/" + (+p[2]); }
-  function dayNum(ymd) { var p = ymd.split("-"); return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000); }
-  function timeLabel(e) {
-    if (e.all_day) return "All day";
-    if (!e.local_time) return "Time TBA";
-    var p = e.local_time.split(":"), h = +p[0], m = p[1] || "00";
-    return (h % 12 || 12) + (m === "00" ? "" : ":" + m) + " " + (h < 12 ? "AM" : "PM");
-  }
-  function timeShort(e) { return timeLabel(e).replace(" ", "").toLowerCase(); }
-  function timeDiffers(o, first) { return !!o.all_day !== !!first.all_day || (o.local_time || null) !== (first.local_time || null); }
-
-  var BOROUGH_RE = /\b(ny|new york|manhattan|brooklyn|queens|bronx|staten island)\b/i;
-  function mapsHref(e) {
-    var q = [e.venue_name, e.address, e.address ? "" : e.borough].filter(Boolean).join(", ");
-    // only add the city when the text does not already say where it is
-    if (!BOROUGH_RE.test(q)) q += ", New York, NY";
-    return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q);
-  }
-  // Location: venue (bold), street address / borough underneath, and a map link. Unknown pieces are said so.
-  function locationBlock(e) {
-    var box = el("div", null, "f-where");
-    box.appendChild(el("p", "Location", "f-label"));
-    var main = e.venue_name || e.address || e.borough;
-    if (!main) {
-      box.appendChild(el("p", "Location not listed", "f-addr"));
-      return box;
-    }
-    box.appendChild(el("p", main, "f-venue"));
-    var sub = [];
-    if (e.venue_name && e.address) sub.push(e.address);
-    var addrHasBorough = e.address && e.borough && e.address.toLowerCase().indexOf(e.borough.toLowerCase()) !== -1;
-    if (e.borough && main !== e.borough && !addrHasBorough) sub.push(e.borough);
-    if (!e.borough) sub.push("Borough not listed");
-    if (sub.length) box.appendChild(el("p", sub.join(" \u00b7 "), "f-addr"));
-    if (e.venue_name || e.address) {
-      var m = el("a", "Open in Maps \u2197", "f-map");
-      m.href = mapsHref(e); m.target = "_blank"; m.rel = "noopener noreferrer";
-      box.appendChild(m);
-    }
-    return box;
-  }
-
-  // Card = a colour-coded rail with the glanceable facts (time, price, photo) + a body with what/where/links.
+  // Compact card: hanging time, title, where, price. The whole card opens the detail sheet.
   function card(g) {
     var e = g.occ[0];
-    var tier = e.price_tier === "paid" ? "paid" : (e.price_tier === "unlisted" || !e.price_tier) ? "unlisted" : "free";
-    var c = el("article", null, "f-card t-" + tier);
-
-    var rail = el("div", null, "f-rail");
-    var when = el("p", null, "f-when");
-    when.appendChild(span(fmtDay(e.local_date, { weekday: "short" }), "wd"));
-    when.appendChild(span(md(e.local_date), "md"));
-    when.appendChild(span(timeLabel(e), "tm"));
-    rail.appendChild(when);
-    rail.appendChild(priceBadge(e));
-    var th = thumb(g);
-    if (th) rail.appendChild(th);
-    c.appendChild(rail);
-
-    var body = el("div", null, "f-body");
-    body.appendChild(titleNode(g.title, e.url));
-    if (g.occ.length > 1) body.appendChild(alsoLine(g));
-    if (e.summary) body.appendChild(el("p", e.summary, "f-summary-text"));
-    var loc = locationBlock(e);
-    if (loc) body.appendChild(loc);
-
-    var cats = catLabels(e).slice(0, 4);
-    if (cats.length || e.source_name) {
-      var tags = el("ul", null, "f-tags");
-      tags.setAttribute("aria-label", "Source and categories");
-      if (e.source_name) {
-        var si = el("li", null, "f-chipx f-src");
-        si.appendChild(span("Source: ", "sr"));
-        si.appendChild(document.createTextNode(e.source_name));
-        tags.appendChild(si);
-      }
-      cats.forEach(function (l) { tags.appendChild(el("li", l, "f-chipx f-cat")); });
-      body.appendChild(tags);
-    }
-
-    var foot = el("div", null, "f-foot-row");
-    var go = el("a", "Details at " + (e.source_name || "source") + " \u2197", "f-go");
-    if (safeHref(go, e.url)) foot.appendChild(go);
-    if (e.link_external) foot.appendChild(span("Heads up: this link leaves the source\u2019s own site (" + (e.link_host || "another site") + ").", "f-ext"));
-    if (foot.firstChild) body.appendChild(foot);
-    c.appendChild(body);
-    return c;
-  }
-
-  // Other dates of a series as one quiet line: "Also daily through 12/6", "Also Wednesdays: 12/9 \u00b7 12/16 \u00b7 12/23",
-  // or "Also 12/3 \u00b7 12/4 (9pm) \u00b7 12/8\u201312/12". Dates come from the occurrences already in the response.
-  var ALSO_MAX = 5, ALSO_SHOWN = 4;
-  function alsoTokens(g) {
-    var occ = g.occ, first = occ[0], n = occ.length;
-    var sameTime = occ.every(function (o) { return !timeDiffers(o, first); });
-    var gaps = [];
-    for (var i = 1; i < n; i++) gaps.push(dayNum(occ[i].local_date) - dayNum(occ[i - 1].local_date));
-    var uniform = gaps.every(function (x) { return x === gaps[0]; });
-    if (n >= 3 && sameTime && uniform && gaps[0] === 1) {
-      return { lead: "Also daily through", tokens: [{ text: md(occ[n - 1].local_date) }], fixed: true };
-    }
-    var lead = "Also";
-    if (n >= 3 && sameTime && uniform && gaps[0] === 7) lead = "Also " + fmtDay(first.local_date, { weekday: "long" }) + "s:";
-    var others = occ.slice(1), tokens = [];
-    for (var j = 0; j < others.length; j++) {
-      // a run of 3+ consecutive days at the first date's time collapses to "a\u2013b"
-      var k = j;
-      while (k + 1 < others.length && !timeDiffers(others[j], first) && !timeDiffers(others[k + 1], first) &&
-             dayNum(others[k + 1].local_date) - dayNum(others[k].local_date) === 1) k++;
-      if (k - j >= 2) { tokens.push({ text: md(others[j].local_date) + "\u2013" + md(others[k].local_date) }); j = k; continue; }
-      var o = others[j];
-      var t = md(o.local_date) + (timeDiffers(o, first) ? " (" + timeShort(o) + ")" : "");
-      tokens.push({ text: t, url: o.url && o.url !== first.url ? o.url : null });
-    }
-    return { lead: lead, tokens: tokens, fixed: false };
-  }
-
-  function alsoLine(g) {
-    var info = alsoTokens(g);
-    var p = el("p", null, "f-also");
-    var text = el("span");
-    p.appendChild(text);
-    var collapsible = !info.fixed && info.tokens.length > ALSO_MAX;
-    var open = !!openSeries[g.key];
-    var btn = null;
-    if (collapsible) {
-      btn = el("button", null, "f-also-btn");
-      btn.type = "button";
-      btn.addEventListener("click", function () { open = !open; openSeries[g.key] = open; draw(); });
-      p.appendChild(btn);
-    }
-    function draw() {
-      clear(text);
-      text.appendChild(document.createTextNode(info.lead + " "));
-      var shown = collapsible && !open ? info.tokens.slice(0, ALSO_SHOWN) : info.tokens;
-      shown.forEach(function (t, i) {
-        if (i) text.appendChild(document.createTextNode(" \u00b7 "));
-        var a = null;
-        if (t.url) { a = el("a", t.text); if (!safeHref(a, t.url)) a = null; }
-        text.appendChild(a || document.createTextNode(t.text));
-      });
-      if (btn) {
-        var hidden = info.tokens.length - ALSO_SHOWN;
-        btn.textContent = open ? "show less" : "+" + hidden + " more";
-        btn.setAttribute("aria-expanded", open ? "true" : "false");
-        btn.setAttribute("aria-label", open ? "Show fewer dates" : "Show " + hidden + " more dates");
-        text.appendChild(document.createTextNode(" "));
-      }
-    }
-    draw();
-    return p;
+    var a = detailLink(e, null, "f-card t-" + tierOf(e));
+    a.appendChild(el("span", timeText(e), "f-ctime"));
+    var body = el("span", null, "f-cbody");
+    body.appendChild(el("span", g.title, "f-ctitle"));
+    var where = placeLine(e);
+    body.appendChild(el("span", where || "Location not listed", "f-cwhere" + (where ? "" : " none")));
+    var row = el("span", null, "f-crow");
+    row.appendChild(priceBadge(e));
+    if (g.occ.length > 1) row.appendChild(el("span", "+" + (g.occ.length - 1) + (g.occ.length === 2 ? " date" : " dates"), "f-more"));
+    body.appendChild(row);
+    a.appendChild(body);
+    var src = null;
+    for (var i = 0; i < g.occ.length && !src; i++) src = thumbSrc(g.occ[i].image_url, 300);
+    if (src) a.appendChild(imgNode(src, 64, "f-cthumb"));
+    return a;
   }
 
   // ---------- init ----------
   syncControls();
   renderInterests();
+  if (state.view === "map") renderView();
+  if (urlEventId()) syncDetailToUrl();
   load();
 })();

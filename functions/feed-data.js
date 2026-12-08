@@ -71,6 +71,40 @@ export default route({
       const sp = new URL(request.url).searchParams;
       const today = nyToday();
 
+      // Single event (detail page / deep link): the event plus its series' upcoming dates.
+      if (sp.has("id")) {
+        const id = sp.get("id") || "";
+        if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ ok: false, error: "Unknown event" }, { headers: { "Cache-Control": "no-store" } });
+        const hit = await ctx.db.query(
+          `SELECT e.id, e.title, e.summary, e.local_date, e.local_time, e.all_day, e.venue_name, e.address, e.borough,
+                  e.price_tier, e.price_min, e.price_max, e.lat, e.lng, e.url, e.link_host, e.link_external, e.image_url, e.series_id,
+                  CASE WHEN e.ends_at IS NULL THEN false ELSE true END AS ongoing,
+                  s.title AS series_title, src.name AS source_name
+             FROM nycev_events e
+             JOIN nycev_sources src ON src.id = e.source_id
+             LEFT JOIN nycev_series s ON s.id = e.series_id
+            WHERE e.id = $1 AND e.status = 'published' AND e.missing_since IS NULL`,
+          [id]
+        );
+        const ev = hit[0] || null;
+        let dates = [];
+        if (ev) {
+          ev.cats = (await ctx.db.query(`SELECT category_slug FROM nycev_event_categories WHERE event_id = $1`, [id])).map((r) => r.category_slug);
+          ev.image_url = ev.image_url || null;
+          if (ev.series_id) {
+            dates = await ctx.db.query(
+              `SELECT e.id, e.local_date, e.local_time, e.all_day, e.url FROM nycev_events e
+                WHERE e.series_id = $1 AND e.status = 'published' AND e.missing_since IS NULL AND e.local_date >= $2
+                ORDER BY e.local_date, COALESCE(e.local_time, '99:99') LIMIT 60`,
+              [ev.series_id, today]
+            );
+          }
+        }
+        const categories = await ctx.db.query(`SELECT slug, parent_slug, label, sort FROM nycev_categories ORDER BY sort, label`);
+        return json({ ok: true, today, event: ev, dates, categories },
+          { headers: { "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=300" } });
+      }
+
       let from = validDate(sp.get("from")) || today;
       let to = validDate(sp.get("to")) || addDays(from, 7);
       if (to < from) to = from;
@@ -93,6 +127,7 @@ export default route({
         `SELECT e.id, e.title, e.summary,
                 CASE WHEN e.local_date < $2 THEN $2 ELSE e.local_date END AS local_date, e.local_time, e.all_day, e.venue_name, e.address, e.borough,
                 e.price_tier, e.price_min, e.price_max, e.lat, e.lng, e.url, e.link_host, e.link_external, e.image_url, e.series_id,
+                CASE WHEN e.ends_at IS NULL THEN false ELSE true END AS ongoing,
                 s.title AS series_title, src.name AS source_name
            FROM nycev_events e
            JOIN nycev_sources src ON src.id = e.source_id
