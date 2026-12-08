@@ -61,11 +61,13 @@ export async function dispatch(ctx, now) {
   return added;
 }
 
-// Claim at most one due job with a single UPDATE ... RETURNING (safe if two ticks ever overlap).
+// Claim at most one due job with a single UPDATE ... RETURNING (safe if two ticks ever overlap). One-shot ingests
+// go first: they take a few seconds, never call the model, and should not wait behind a backlog of model chunks.
 export async function claim(ctx, now) {
   const rows = await ctx.db.query(
     `UPDATE nycev_jobs SET status = 'running', attempts = attempts + 1, claimed_at = $1
-     WHERE id = (SELECT id FROM nycev_jobs WHERE status = 'queued' AND run_after <= $1 ORDER BY run_after LIMIT 1)
+     WHERE id = (SELECT id FROM nycev_jobs WHERE status = 'queued' AND run_after <= $1
+                 ORDER BY CASE WHEN kind = 'ingest' THEN 0 ELSE 1 END, run_after LIMIT 1)
      RETURNING id, kind, source_id, attempts, payload, last_error`,
     [iso(now)],
   );

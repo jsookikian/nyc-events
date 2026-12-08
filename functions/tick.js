@@ -68,6 +68,27 @@ export default route({
       const reaped = await reap(ctx, now);
       const dispatched = await dispatch(ctx, now);
       if (reaped || dispatched) log.push(`reaped=${reaped} dispatched=${dispatched}`);
+      // Book the follow-up BEFORE running jobs: a slow model call can push this tick past the platform's time
+      // limit, which kills it outright, and a killed tick must still hand the backlog to the next one.
+      if (chain < MAX_CHAIN) {
+        const runOn = new Date(Date.now() + CHAIN_GAP_S * 1000);
+        const due = await ctx.db.query(`SELECT id FROM nycev_jobs WHERE status = 'queued' AND run_after <= $1 LIMIT 1`, [runOn.toISOString()]);
+        if (due.length) {
+          try {
+            await scheduleTask(ctx, {
+              title: "NYC events tick (follow-up)",
+              runOn,
+              requestingObjectId: `ingest-tick-chain-${Date.now()}`,
+              requestType: "tick-chain",
+              requestFunction: "tick",
+              requestFunctionParams: { chain: chain + 1 },
+            });
+            log.push(`next=${chain + 1}`);
+          } catch (e) {
+            log.push(`follow-up not booked: ${String((e && e.message) || e).slice(0, 120)}`);
+          }
+        }
+      }
 
       for (let i = 0; i < MAX_JOBS_PER_TICK && Date.now() - t0 < START_NEW_JOB_BEFORE_MS; i++) {
         const job = await claim(ctx, new Date());
@@ -91,25 +112,6 @@ export default route({
         } catch (e) {
           const dead = await fail(ctx, job, new Date(), String((e && e.message) || e));
           log.push(`${job.kind}#${job.attempts} ${dead ? "FAILED" : "retry"}: ${String((e && e.message) || e).slice(0, 120)}`);
-        }
-      }
-      if (chain < MAX_CHAIN) {
-        const runOn = new Date(Date.now() + CHAIN_GAP_S * 1000);
-        const due = await ctx.db.query(`SELECT id FROM nycev_jobs WHERE status = 'queued' AND run_after <= $1 LIMIT 1`, [runOn.toISOString()]);
-        if (due.length) {
-          try {
-            await scheduleTask(ctx, {
-              title: "NYC events tick (follow-up)",
-              runOn,
-              requestingObjectId: `ingest-tick-chain-${Date.now()}`,
-              requestType: "tick-chain",
-              requestFunction: "tick",
-              requestFunctionParams: { chain: chain + 1 },
-            });
-            log.push(`next=${chain + 1}`);
-          } catch (e) {
-            log.push(`follow-up not booked: ${String((e && e.message) || e).slice(0, 120)}`);
-          }
         }
       }
       if (!log.length) log.push("idle");
