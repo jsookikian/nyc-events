@@ -3,13 +3,14 @@ import { createHash } from "node:crypto";
 const json = (body) => body;
 import { extractJsonLdEvents, eventsPayload } from "./jsonld.js";
 import { fetchTribeEvents, mapTribeEvent } from "./tribe.js";
+import { fetchSquarespaceEvents } from "./squarespace.js";
 import {
   parseStart, priceFromOffers, addressOf, categoriesFor, statusFor, describe, linkHost, seriesKey, isExternalLink, imageFromJsonLd, cleanImageUrl,
 } from "./normalize.js";
 import SOURCE_CONFIG from "./sources.js";
 
 // Bump when extraction/normalization rules change so unchanged pages are reprocessed.
-const EXTRACTOR_VERSION = "v4";
+const EXTRACTOR_VERSION = "v5"; // v5: multi-day runs get ends_at
 import { boroughFor, LOW_CONFIDENCE } from "./geo.js";
 import { COLS, writeEvents } from "./write-events.js";
 
@@ -68,6 +69,12 @@ export async function runIngest(ctx, { slug, dry = false, force = false }) {
         };
         const list = await fetchTribeEvents(fetchJson, src.url, day(Date.now()), day(Date.now() + HORIZON_DAYS * 86400000));
         raw = list.map((e) => mapTribeEvent(e, cfg && cfg.default_location)).filter(Boolean);
+      } else if (src.extractor === "squarespace-events") {
+        raw = await fetchSquarespaceEvents(async (u) => {
+          const res = await fetch(u, { headers: { "User-Agent": UA, Accept: "application/json" } });
+          if (!res.ok) throw new Error(`fetch ${res.status}`);
+          return res.json();
+        }, src.url);
       } else {
         const res = await fetch(src.url, { headers: { "User-Agent": UA } });
         if (!res.ok) return fail(`fetch ${res.status}`);
@@ -104,7 +111,14 @@ export async function runIngest(ctx, { slug, dry = false, force = false }) {
     for (const e of raw) {
       const start = parseStart(e.startDate, src.default_tz);
       if (!start) { skippedBadDate++; continue; }
-      if (start.startsAt.getTime() < Date.now() - 86400000) { skippedPast++; continue; }
+      // A run over several days (endDate on a later local day) is stored as one row with ends_at = 23:59 local on
+      // its last day, like the model path does, so it stays listed while it runs even if it started weeks ago.
+      let endsAt = null;
+      if (e.endDate) {
+        const end = parseStart(e.endDate, src.default_tz);
+        if (end && end.localDate > start.localDate) endsAt = (parseStart(end.localDate + "T23:59", src.default_tz) || {}).startsAt || null;
+      }
+      if ((endsAt ? endsAt.getTime() : start.startsAt.getTime() + 86400000) < Date.now()) { skippedPast++; continue; }
       if (start.startsAt.getTime() > horizon) { skippedFar++; continue; }
       const price = priceFromOffers(e.offers);
       const addr = addressOf(e.location);
@@ -120,10 +134,10 @@ export async function runIngest(ctx, { slug, dry = false, force = false }) {
       const row = [
         src.id, key, start.startsAt.toISOString(), start.localDate, start.localTime, start.allDay,
         String(e.name).slice(0, 300), summary, venue, addr, geo.borough, geo.confidence,
-        price.tier, price.min, price.max, url, host, external, status, src.extractor === "tribe-api" ? "tribe-api" : "jsonld", hash, runStart,
+        price.tier, price.min, price.max, url, host, external, status, src.extractor || "jsonld", hash, runStart,
         seriesKey(e.name),
         cleanImageUrl(imageFromJsonLd(e.image), imageHosts),
-        null, lowGeo ? null : geo.lat, lowGeo ? null : geo.lng, // ends_at, lat, lng
+        endsAt ? endsAt.toISOString() : null, lowGeo ? null : geo.lat, lowGeo ? null : geo.lng, // ends_at, lat, lng
       ];
       const dedupeKey = key + "|" + row[2];
       if (cats.has(dedupeKey)) continue; // same event listed twice in one page

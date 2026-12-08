@@ -51,6 +51,7 @@ export function mapTribeEvent(e, fallbackLocation = null) {
     "@id": `tribe:${e.id}`,
     name: decodeEntities(e.title),
     startDate: e.all_day ? day : String(e.start_date).replace(" ", "T").slice(0, 16),
+    endDate: e.end_date ? String(e.end_date).replace(" ", "T").slice(0, 16) : undefined,
     url: e.url || undefined,
     description: plainText(e.excerpt || e.description),
     image: e.image && e.image.url ? e.image.url : undefined,

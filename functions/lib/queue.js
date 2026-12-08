@@ -8,7 +8,7 @@ export const MAX_ATTEMPTS = 3;
 
 // Extractors that read structured data in one request (no model): their sources run a one-shot 'ingest' job.
 // Everything else (html-llm, rss-llm) runs an 'extract-plan' that queues model chunk jobs.
-export const isOneShot = (extractor) => extractor === "jsonld" || extractor === "tribe-api";
+export const isOneShot = (extractor) => extractor === "jsonld" || extractor === "tribe-api" || extractor === "squarespace-events";
 const STUCK_MS = 5 * 60 * 1000; // a 'running' job older than this is assumed dead (tick crashed or timed out)
 const REDISPATCH_MS = 20 * 60 * 60 * 1000; // a source is re-ingested about once a day
 
