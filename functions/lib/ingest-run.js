@@ -4,6 +4,7 @@ const json = (body) => body;
 import { extractJsonLdEvents, eventsPayload } from "./jsonld.js";
 import { fetchTribeEvents, mapTribeEvent } from "./tribe.js";
 import { fetchSquarespaceEvents } from "./squarespace.js";
+import { detailUrls, crawlDetails } from "./detail-crawl.js";
 import {
   parseStart, priceFromOffers, addressOf, categoriesFor, statusFor, describe, linkHost, seriesKey, isExternalLink, imageFromJsonLd, cleanImageUrl,
 } from "./normalize.js";
@@ -59,6 +60,7 @@ export async function runIngest(ctx, { slug, dry = false, force = false }) {
     // 1. fetch + 2. extract. 'tribe-api' sources page through The Events Calendar REST API and map each event to the
     // JSON-LD shape; 'jsonld' sources read the Event blocks from one HTML page. Everything after this is shared.
     let raw;
+    let crawl = null; // detail-jsonld only: { fetched, failed, complete }
     try {
       if (src.extractor === "tribe-api") {
         const day = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: src.default_tz || "America/New_York" }).format(new Date(ms));
@@ -69,6 +71,19 @@ export async function runIngest(ctx, { slug, dry = false, force = false }) {
         };
         const list = await fetchTribeEvents(fetchJson, src.url, day(Date.now()), day(Date.now() + HORIZON_DAYS * 86400000));
         raw = list.map((e) => mapTribeEvent(e, cfg && cfg.default_location)).filter(Boolean);
+      } else if (src.extractor === "detail-jsonld") {
+        const res = await fetch(src.url, { headers: { "User-Agent": UA } });
+        if (!res.ok) return fail(`fetch ${res.status}`);
+        const urls = detailUrls(await res.text(), src.url, (cfg && cfg.detail_path) || "/event", (cfg && cfg.max_pages) || 300);
+        const out = await crawlDetails(async (u) => {
+          const r = await fetch(u, { headers: { "User-Agent": UA } });
+          if (!r.ok) throw new Error(`fetch ${r.status}`);
+          return r.text();
+        }, urls, { concurrency: 12, deadlineMs: 5000 });
+        crawl = { urls: urls.length, fetched: out.fetched, failed: out.failed, complete: out.complete };
+        // Too many failed pages looks like a block or an outage: don't write a partial picture.
+        if (out.failed > Math.max(5, out.fetched * 0.2)) return fail(`crawl: ${out.failed} of ${out.fetched} pages failed`, crawl);
+        raw = out.events;
       } else if (src.extractor === "squarespace-events") {
         raw = await fetchSquarespaceEvents(async (u) => {
           const res = await fetch(u, { headers: { "User-Agent": UA, Accept: "application/json" } });
@@ -153,8 +168,9 @@ export async function runIngest(ctx, { slug, dry = false, force = false }) {
 
     const { written } = await writeEvents(ctx, src, rows, cats, runStart);
 
-    // 7. mark upcoming events this source no longer lists (hidden after consecutive misses; never deleted)
-    const missing = await ctx.db.query(
+    // 7. mark upcoming events this source no longer lists (hidden after consecutive misses; never deleted).
+    // An unfinished crawl did not see every page, so it marks nothing.
+    const missing = crawl && !crawl.complete ? [] : await ctx.db.query(
       `UPDATE nycev_events SET missing_since = $2 WHERE source_id = $1 AND starts_at >= $2 AND fetched_at < $2 AND missing_since IS NULL RETURNING id`,
       [src.id, runStart],
     );
@@ -167,5 +183,5 @@ export async function runIngest(ctx, { slug, dry = false, force = false }) {
     timings.total_ms = Date.now() - t0;
     const pending = rows.filter((r) => r[COLS.indexOf("status")] === "pending").length;
     ctx.log.info("ingest", { slug, parsed: raw.length, written, pending, markedMissing: missing.length, ...timings });
-    return json({ ok: true, parsed: raw.length, written, pending, skippedBadDate, skippedPast, skippedFar, markedMissing: missing.length, timings });
+    return json({ ok: true, parsed: raw.length, written, pending, skippedBadDate, skippedPast, skippedFar, markedMissing: missing.length, crawl, timings });
 }
