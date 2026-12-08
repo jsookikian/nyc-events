@@ -16,7 +16,8 @@
   var EVENING = 17 * 60; // "tonight" and Friday-of-the-weekend start at 5 pm
 
   var $ = function (id) { return document.getElementById(id); };
-  var state = { when: "week", from: "", to: "", free: false, more: false, cats: [], view: (location.hash === "#map" ? "map" : "list"),
+  function viewFromHash() { return location.hash === "#map" ? "map" : location.hash === "#saved" ? "saved" : "list"; }
+  var state = { when: "week", from: "", to: "", free: false, more: false, cats: [], view: viewFromHash(),
     exclude: loadExclude(), near: null, mi: 0, pick: false, base: loadBase(), today: nyToday() };
   loadFilters();
   var data = null;        // last successful response
@@ -147,11 +148,18 @@
     return bits.join(" \u00b7 ");
   }
   var toastTimer = null;
-  function toast(msg) {
-    var t = $("toast");
-    t.textContent = msg; t.hidden = false;
+  function toast(msg, action) {
+    var t = clear($("toast"));
+    t.appendChild(span(msg));
+    if (action) {
+      var b = el("button", action.label, "f-toast-btn");
+      b.type = "button";
+      b.addEventListener("click", function () { t.hidden = true; action.fn(); });
+      t.appendChild(b);
+    }
+    t.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.hidden = true; }, 2600);
+    toastTimer = setTimeout(function () { t.hidden = true; }, action ? 5000 : 2600);
   }
   function openDlg(d) { if (d.showModal) { if (!d.open) d.showModal(); } else d.setAttribute("open", ""); }
   function closeDlg(d) { if (d.close) { if (d.open) d.close(); } else d.removeAttribute("open"); }
@@ -357,33 +365,37 @@
   }
   function baseUrl() { return location.pathname + location.search.replace(/([?&])e=[^&]*&?/, "$1").replace(/[?&]$/, ""); }
   function setView(v) {
-    if (v === "map" && state.view !== "map") { try { history.pushState({ f: 1 }, "", baseUrl() + "#map"); } catch (_) {} }
-    else if (v !== "map" && state.view === "map") {
-      if (history.state && history.state.f) { history.back(); return; }
-      try { history.replaceState(null, "", baseUrl()); } catch (_) {}
-    }
+    if (v === state.view) return;
+    var h = v === "list" ? "" : "#" + v;
+    if (state.view === "list") { try { history.pushState({ f: 1 }, "", baseUrl() + h); } catch (_) {} }
+    else if (v === "list" && history.state && history.state.f) { history.back(); return; }
+    else { try { history.replaceState(v === "list" ? null : { f: 1 }, "", baseUrl() + h); } catch (_) {} }
     state.view = v;
     renderView();
   }
   window.addEventListener("popstate", function () {
-    var v = location.hash === "#map" ? "map" : "list";
+    var v = viewFromHash();
     if (v !== state.view) { state.view = v; renderView(); }
     syncDetailToUrl();
   });
   function renderView() {
-    var isMap = state.view === "map";
-    $("tab-list").setAttribute("aria-selected", isMap ? "false" : "true");
-    $("tab-map").setAttribute("aria-selected", isMap ? "true" : "false");
-    var was = !$("mapapp").hidden;
+    var isMap = state.view === "map", isSaved = state.view === "saved";
+    $("tab-list").setAttribute("aria-selected", String(state.view === "list"));
+    $("tab-map").setAttribute("aria-selected", String(isMap));
+    $("tab-saved").setAttribute("aria-selected", String(isSaved));
+    var was = !$("mapapp").hidden, wasSaved = !$("savedview").hidden;
     $("mapapp").hidden = !isMap;
+    $("bar").hidden = isSaved; $("feed").hidden = isSaved; $("savedview").hidden = !isSaved;
     document.documentElement.classList.toggle("f-noscroll", isMap);
     var pg = document.querySelector(".feed-page"); if (pg) pg.inert = isMap;
     if (isMap && !was) setTimeout(function () { $("ma-back").focus(); }, 0);
     if (!isMap && was) setTimeout(function () { $("tab-map").focus(); }, 0);
     if (isMap) { if (data) renderMap(); else $("map-note").textContent = "Loading events\u2026"; }
+    if (isSaved) { renderSaved(); if (!wasSaved) window.scrollTo(0, 0); }
   }
   $("tab-list").addEventListener("click", function () { setView("list"); });
   $("tab-map").addEventListener("click", function () { setView("map"); });
+  $("tab-saved").addEventListener("click", function () { setView("saved"); });
   $("ma-back").addEventListener("click", function () { setView("list"); });
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape" || state.view !== "map" || document.querySelector("dialog[open]")) return;
@@ -915,7 +927,7 @@
   function renderDetail(e, dates) {
     var body = clear($("d-body")), foot = clear($("d-foot"));
     dlg.className = "f-sheet f-detail t-" + tierOf(e);
-    $("d-kicker").textContent = relDay(e.local_date) || fmtDay(e.local_date, { weekday: "long" });
+    $("d-kicker").textContent = e.gone ? "No longer listed" : relDay(e.local_date) || fmtDay(e.local_date, { weekday: "long" });
     var src = thumbSrc(e.image_url, 750);
     if (src) body.appendChild(imgNode(src, 0, "f-d-img"));
     body.appendChild(el("h2", (dates.length > 1 && e.series_title) || e.title, "f-d-title")).id = "d-title";
@@ -923,6 +935,16 @@
     top.appendChild(el("p", whenText(e), "f-d-when"));
     top.appendChild(priceBadge(e));
     body.appendChild(top);
+    var cal = el("div", null, "f-d-cal");
+    cal.appendChild(span("Add to calendar", "f-label"));
+    var ics = el("button", "Calendar file", "f-btn small");
+    ics.type = "button";
+    ics.addEventListener("click", function () { downloadIcs([e], fileName(e)); });
+    cal.appendChild(ics);
+    var gc = el("a", "Google Calendar \u2197", "f-btn small");
+    safeHref(gc, gcalHref(e));
+    cal.appendChild(gc);
+    body.appendChild(cal);
 
     if (dates.length > 1) {
       var ul = el("ul", null, "f-d-dates");
@@ -962,6 +984,7 @@
     if (e.link_external) via.appendChild(el("span", " \u00b7 the link leaves the source\u2019s own site (" + (e.link_host || "another site") + ")", "f-ext"));
     body.appendChild(via);
 
+    foot.appendChild(saveButton(e, true));
     var share = el("button", "Share", "f-btn");
     share.type = "button";
     share.addEventListener("click", function () { shareEvent(e); });
@@ -994,6 +1017,203 @@
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(url).then(function () { toast("Link copied"); }, function () { toast(url); });
     } else toast(url);
+  }
+
+  // ---------- saved events (this device only) ----------
+  // nycev.saved = { v:1, items: { [id]: { savedAt, snap } } }; the snapshot keeps a save readable after a rescrape or removal
+  var SNAP_KEYS = ["id", "title", "series_title", "summary", "local_date", "local_time", "all_day", "venue_name", "address", "borough", "price_tier",
+    "price_min", "price_max", "url", "link_host", "link_external", "lat", "lng", "image_url", "series_id", "source_name", "cats", "ongoing"];
+  var saved = loadSaved(), goneIds = {}, checkedIds = {};
+  function loadSaved() {
+    try {
+      var v = JSON.parse(localStorage.getItem("nycev.saved") || "null");
+      if (v && v.v === 1 && v.items && typeof v.items === "object") return v;
+    } catch (_) {}
+    return { v: 1, items: {} };
+  }
+  function storeSaved() { try { localStorage.setItem("nycev.saved", JSON.stringify(saved)); } catch (_) {} }
+  function snapOf(e) { var o = {}; SNAP_KEYS.forEach(function (k) { if (e[k] !== undefined) o[k] = e[k]; }); return o; }
+  function isSaved(id) { return Object.prototype.hasOwnProperty.call(saved.items, id); }
+  function refreshSnapshots() {
+    var changed = false;
+    ((data && data.events) || []).forEach(function (e) {
+      // keep the first (earliest) date of a saved event; a multi-day run's date is clamped to the range start
+      if (isSaved(e.id) && !e.ongoing) { saved.items[e.id].snap = snapOf(e); delete goneIds[e.id]; changed = true; }
+    });
+    if (changed) storeSaved();
+  }
+  var BOOKMARK = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 3.5h12v17l-6-4.2-6 4.2z" stroke-width="2.2" stroke-linejoin="round"/></svg>';
+  function saveButton(e, labelled) {
+    var b = el("button", null, labelled ? "f-btn f-savebtn" : "f-save");
+    b.type = "button";
+    b.setAttribute("data-save", e.id);
+    b.innerHTML = BOOKMARK; // fixed markup, no event text
+    if (labelled) b.appendChild(span("", "lbl"));
+    b.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); setSaved(e, !isSaved(e.id)); });
+    paintSave(b, e);
+    return b;
+  }
+  function paintSave(b, e) {
+    var on = isSaved(e.id);
+    b.setAttribute("aria-pressed", String(on));
+    b.setAttribute("aria-label", (on ? "Saved: " : "Save ") + (e.title || "this event"));
+    var l = b.querySelector(".lbl"); if (l) l.textContent = on ? "Saved" : "Save";
+  }
+  function setSaved(e, on, quiet) {
+    if (on) saved.items[e.id] = { savedAt: new Date().toISOString(), snap: snapOf(e) };
+    else delete saved.items[e.id];
+    storeSaved();
+    Array.prototype.forEach.call(document.querySelectorAll('[data-save="' + (window.CSS && CSS.escape ? CSS.escape(e.id) : e.id) + '"]'), function (b) { paintSave(b, e); });
+    updateSavedBadge();
+    if (state.view === "saved") renderSaved();
+    if (!quiet) toast(on ? "Saved" : "Removed from saved", { label: "Undo", fn: function () { setSaved(e, !on, true); } });
+  }
+  function savedEvents() {
+    return Object.keys(saved.items).map(function (id) {
+      var e = Object.assign({}, saved.items[id].snap || {});
+      e.id = id; e.gone = goneIds[id] === true;
+      return e;
+    }).filter(function (e) { return YMD.test(e.local_date || ""); }).sort(function (a, b) {
+      return a.local_date < b.local_date ? -1 : a.local_date > b.local_date ? 1 : (a.local_time || "99") < (b.local_time || "99") ? -1 : 1;
+    });
+  }
+  function upcomingSaved() { return savedEvents().filter(function (e) { return e.local_date >= state.today; }); }
+  function updateSavedBadge() {
+    var n = upcomingSaved().length, b = $("saved-count");
+    b.hidden = n === 0; b.textContent = n ? String(n) : "";
+    $("tab-saved").setAttribute("aria-label", n ? "Saved, " + n + " upcoming" : "Saved");
+  }
+  // Saves the current response doesn't cover are looked up once each; a missing one is shown as no longer listed.
+  function checkSaved(list) {
+    var inData = {};
+    ((data && data.events) || []).forEach(function (e) { inData[e.id] = 1; });
+    var todo = list.filter(function (e) { return !inData[e.id] && !checkedIds[e.id]; }).slice(0, 20);
+    if (!todo.length) return;
+    todo.forEach(function (e) { checkedIds[e.id] = 1; });
+    Promise.all(todo.map(function (e) {
+      return fetch(API + "?id=" + encodeURIComponent(e.id), { headers: { Accept: "application/json" } })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (!j || !j.ok) return;
+          if (!j.event) goneIds[e.id] = true;
+          else if (isSaved(e.id)) { saved.items[e.id].snap = snapOf(j.event); delete goneIds[e.id]; }
+        }).catch(function () {});
+    })).then(function () { storeSaved(); if (state.view === "saved") renderSaved(); updateSavedBadge(); });
+  }
+  function renderSaved() {
+    var box = clear($("saved-list"));
+    var all = savedEvents();
+    var up = all.filter(function (e) { return e.local_date >= state.today; });
+    var past = all.filter(function (e) { return e.local_date < state.today; }).reverse();
+    $("saved-ics").hidden = !up.some(function (e) { return !e.gone; });
+    if (!up.length) {
+      box.appendChild(stateBox("empty", "Nothing saved yet", "Tap the bookmark on any event to keep it here. Saves stay on this device.", [
+        { label: "See tonight", fn: function () { state.when = "tonight"; syncControls(); schedule(0); setView("list"); } },
+        { label: "Browse the week", fn: function () { if (state.when !== "week") setWhen("week"); setView("list"); } }
+      ]));
+    }
+    var day = null, list = null;
+    up.forEach(function (e) {
+      if (e.local_date !== day) {
+        day = e.local_date;
+        var sec = el("section", null, "f-daysec");
+        var h = el("h2", fmtDay(day, { weekday: "long", month: "short", day: "numeric" }), "f-day");
+        var rel = relDay(day);
+        if (rel) { h.appendChild(document.createTextNode(" ")); h.appendChild(span(rel, "rel")); }
+        sec.appendChild(h);
+        list = el("ul", null, "f-list");
+        sec.appendChild(list);
+        box.appendChild(sec);
+      }
+      list.appendChild(savedRow(e, false));
+    });
+    if (past.length) {
+      var d = el("details", null, "f-past");
+      d.appendChild(el("summary", "Past (" + past.length + ")"));
+      var pl = el("ul", null, "f-list");
+      past.forEach(function (e) { pl.appendChild(savedRow(e, true)); });
+      d.appendChild(pl);
+      box.appendChild(d);
+    }
+    checkSaved(up);
+  }
+  function savedRow(e, withDate) {
+    var li = el("li", null, e.gone ? "gone" : "");
+    li.appendChild(card({ title: e.title, occ: [e] }, withDate));
+    if (!e.gone && e.local_date >= state.today) {
+      var c = el("button", "Add to calendar", "f-link f-rowcal");
+      c.type = "button";
+      c.addEventListener("click", function () { downloadIcs([e], fileName(e)); });
+      li.appendChild(c);
+    }
+    return li;
+  }
+  $("saved-ics").addEventListener("click", function () {
+    var evs = upcomingSaved().filter(function (e) { return !e.gone; });
+    if (evs.length) downloadIcs(evs, "nyc-events-saved");
+  });
+
+  // ---------- calendar export (.ics built in the browser, Google Calendar link) ----------
+  var TZ = "America/New_York";
+  var VTIMEZONE = ["BEGIN:VTIMEZONE", "TZID:" + TZ,
+    "BEGIN:DAYLIGHT", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0400", "TZNAME:EDT", "DTSTART:19700308T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "END:DAYLIGHT",
+    "BEGIN:STANDARD", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", "TZNAME:EST", "DTSTART:19701101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "END:STANDARD",
+    "END:VTIMEZONE"];
+  function compact(ymd) { return ymd.replace(/-/g, ""); }
+  // All-day (or time TBA) events are whole days; timed ones run 2 hours unless the source says otherwise.
+  function evTimes(e) {
+    if (e.all_day || !e.local_time) return { allDay: true, start: compact(e.local_date), end: compact(addDays(e.local_date, 1)) };
+    var m = minutesOf(e), end = m + 120, endDate = e.local_date;
+    if (end >= 1440) { end -= 1440; endDate = addDays(endDate, 1); }
+    function hm(x) { return pad(Math.floor(x / 60)) + pad(x % 60) + "00"; }
+    return { allDay: false, start: compact(e.local_date) + "T" + hm(m), end: compact(endDate) + "T" + hm(end) };
+  }
+  function placeText(e) { return [e.venue_name, e.address, e.borough].filter(Boolean).join(", "); }
+  function icsEsc(t) { return String(t || "").replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;"); }
+  function fold(line) {
+    // lines over 75 octets continue on the next line after a space; count UTF-8 bytes
+    var out = [], cur = "", n = 0;
+    for (var i = 0; i < line.length; i++) {
+      var ch = line[i], b = ch.charCodeAt(0) < 128 ? 1 : ch.charCodeAt(0) < 2048 ? 2 : 3;
+      if (n + b > 74) { out.push(cur); cur = " "; n = 1; }
+      cur += ch; n += b;
+    }
+    out.push(cur);
+    return out.join("\r\n");
+  }
+  function vevent(e, stamp) {
+    var t = evTimes(e), L = ["BEGIN:VEVENT", "UID:" + e.id + "@nyc-events", "DTSTAMP:" + stamp];
+    if (t.allDay) L.push("DTSTART;VALUE=DATE:" + t.start, "DTEND;VALUE=DATE:" + t.end);
+    else L.push("DTSTART;TZID=" + TZ + ":" + t.start, "DTEND;TZID=" + TZ + ":" + t.end);
+    L.push("SUMMARY:" + icsEsc(e.title));
+    var loc = placeText(e); if (loc) L.push("LOCATION:" + icsEsc(loc));
+    var desc = [e.summary, e.url].filter(Boolean).join("\n\n"); if (desc) L.push("DESCRIPTION:" + icsEsc(desc));
+    if (/^https?:\/\/[^\s]+$/i.test(e.url || "")) L.push("URL:" + e.url);
+    L.push("END:VEVENT");
+    return L;
+  }
+  function icsText(evs) {
+    var stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+    var L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//nyc-events//saved//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"].concat(VTIMEZONE);
+    evs.forEach(function (e) { L = L.concat(vevent(e, stamp)); });
+    L.push("END:VCALENDAR");
+    return L.map(fold).join("\r\n") + "\r\n";
+  }
+  function fileName(e) { return (e.title || "event").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "event"; }
+  function downloadIcs(evs, name) {
+    var url = URL.createObjectURL(new Blob([icsText(evs)], { type: "text/calendar;charset=utf-8" }));
+    var a = document.createElement("a");
+    a.href = url; a.download = name + ".ics";
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1500);
+    toast(evs.length > 1 ? evs.length + " events in the calendar file" : "Calendar file ready");
+  }
+  function gcalHref(e) {
+    var t = evTimes(e);
+    var q = "action=TEMPLATE&text=" + encodeURIComponent(e.title || "") + "&dates=" + t.start + "/" + t.end + (t.allDay ? "" : "&ctz=" + encodeURIComponent(TZ));
+    var loc = placeText(e); if (loc) q += "&location=" + encodeURIComponent(loc);
+    var d = [e.summary, e.url].filter(Boolean).join("\n\n"); if (d) q += "&details=" + encodeURIComponent(d.slice(0, 1500));
+    return "https://calendar.google.com/calendar/render?" + q;
   }
 
   // ---------- fetching ----------
@@ -1075,6 +1295,7 @@
   // ---------- rendering ----------
   function render() {
     setBusy(false);
+    refreshSnapshots();
     renderUpdated();
     renderInterests();
     syncControls();
@@ -1167,13 +1388,18 @@
     var src = null;
     for (var i = 0; i < g.occ.length && !src; i++) src = thumbSrc(g.occ[i].image_url, 300);
     if (src) a.appendChild(imgNode(src, 64, "f-cthumb"));
-    return a;
+    if (e.gone) row.appendChild(el("span", "No longer listed", "f-gone"));
+    var wrap = el("div", null, "f-cardwrap");
+    wrap.appendChild(a);
+    wrap.appendChild(saveButton(e, false));
+    return wrap;
   }
 
   // ---------- init ----------
+  updateSavedBadge();
   syncControls();
   renderInterests();
-  if (state.view === "map") renderView();
+  if (state.view !== "list") renderView();
   if (urlEventId()) syncDetailToUrl();
   load();
 })();

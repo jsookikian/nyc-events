@@ -25,14 +25,24 @@
   </div>
 
   <div class="f-tabs" role="tablist" aria-label="View">
-    <button type="button" role="tab" class="f-tab" id="tab-list" aria-controls="feed" aria-selected="true">List</button>
+    <button type="button" role="tab" class="f-tab" id="tab-list" aria-controls="feed" aria-selected="true">Feed</button>
     <button type="button" role="tab" class="f-tab" id="tab-map" aria-controls="mapapp" aria-selected="false">Map</button>
+    <button type="button" role="tab" class="f-tab" id="tab-saved" aria-controls="savedview" aria-selected="false">Saved <span class="f-count" id="saved-count" hidden></span></button>
   </div>
 
   <main id="feed" class="f-feed" tabindex="-1" aria-busy="true">
     <p class="f-summary" id="summary" role="status"></p>
     <div id="results"></div>
   </main>
+
+  <section id="savedview" class="f-saved" tabindex="-1" aria-labelledby="saved-title" hidden>
+    <div class="f-saved-head">
+      <h2 id="saved-title">Saved</h2>
+      <button type="button" class="f-btn" id="saved-ics">Add all to calendar</button>
+    </div>
+    <p class="f-hint" id="saved-note">Saved on this device only.</p>
+    <div id="saved-list"></div>
+  </section>
 
   <footer class="f-foot">Listings link back to their sources. Check the source for the latest details.</footer>
 </div>
@@ -121,5 +131,5 @@
     <footer class="f-sheet-foot f-d-foot" id="d-foot"></footer>
   </div>
 </dialog>
-<p class="f-toast" id="toast" role="status" aria-live="polite" hidden></p>
+<div class="f-toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script src="feed.js"></script>
