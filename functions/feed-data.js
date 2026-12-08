@@ -1,13 +1,23 @@
 /* {
   "function-description": {
     "title": "Feed data (read-only)",
-    "description": "Published, still-listed events in a date range (one row per date) with series, categories, category counts and source freshness. Read-only; all request input is validated and bound as SQL parameters.",
+    "description": "Published, still-listed events in a date range (one row per date) with series, categories, category counts and source freshness. The same event listed twice (across or within sources) is shown once. Read-only; all request input is validated and bound as SQL parameters.",
     "public": true,
     "exported": false
   }
 } */
 
 import { route, json } from "../system/serverless";
+import { findDuplicates, stripCategoryPrefix } from "./lib/dedupe.js";
+import SOURCES from "./lib/sources.js";
+
+// Sources whose cards prefix titles with a category label ("Holiday Macy's Santaland"); see stripCategoryPrefix.
+const PREFIXED = new Set(SOURCES.filter((s) => s.title_category_prefix).map((s) => s.slug));
+function cleanTitles(e) {
+  if (!PREFIXED.has(e.source_slug)) return;
+  e.title = stripCategoryPrefix(e.title, e.url);
+  if (e.series_title) e.series_title = stripCategoryPrefix(e.series_title, e.url);
+}
 
 const MAX_ROWS = 500;
 const MAX_FACET_ROWS = 5000;
@@ -79,7 +89,7 @@ export default route({
           `SELECT e.id, e.title, e.summary, e.local_date, e.local_time, e.all_day, e.venue_name, e.address, e.borough,
                   e.price_tier, e.price_min, e.price_max, e.lat, e.lng, e.url, e.link_host, e.link_external, e.image_url, e.series_id,
                   CASE WHEN e.ends_at IS NULL THEN false ELSE true END AS ongoing,
-                  s.title AS series_title, src.name AS source_name
+                  s.title AS series_title, src.name AS source_name, src.slug AS source_slug
              FROM nycev_events e
              JOIN nycev_sources src ON src.id = e.source_id
              LEFT JOIN nycev_series s ON s.id = e.series_id
@@ -91,6 +101,7 @@ export default route({
         if (ev) {
           ev.cats = (await ctx.db.query(`SELECT category_slug FROM nycev_event_categories WHERE event_id = $1`, [id])).map((r) => r.category_slug);
           ev.image_url = ev.image_url || null;
+          cleanTitles(ev);
           if (ev.series_id) {
             dates = await ctx.db.query(
               `SELECT e.id, e.local_date, e.local_time, e.all_day, e.url FROM nycev_events e
@@ -128,7 +139,7 @@ export default route({
                 CASE WHEN e.local_date < $2 THEN $2 ELSE e.local_date END AS local_date, e.local_time, e.all_day, e.venue_name, e.address, e.borough,
                 e.price_tier, e.price_min, e.price_max, e.lat, e.lng, e.url, e.link_host, e.link_external, e.image_url, e.series_id,
                 CASE WHEN e.ends_at IS NULL THEN false ELSE true END AS ongoing,
-                s.title AS series_title, src.name AS source_name
+                s.title AS series_title, src.name AS source_name, src.slug AS source_slug
            FROM nycev_events e
            JOIN nycev_sources src ON src.id = e.source_id
            LEFT JOIN nycev_series s ON s.id = e.series_id
@@ -137,8 +148,27 @@ export default route({
           LIMIT ${MAX_ROWS + 1}`,
         f.params
       );
-      const truncated = rows.length > MAX_ROWS;
-      const events = rows.slice(0, MAX_ROWS);
+      // 1b) duplicates: the same event listed twice (two sources, or one source's overlapping extractions).
+      //     Matched over the whole window without the interest filter, so the canonical row does not depend on
+      //     which interests are selected. Every source's rows take part (for per-source counts); the list and
+      //     category counts use only the sources the viewer has on, so switching one source off brings back
+      //     the other source's copy.
+      const fc = buildFilter({ ...opts, exclude: [] }, false);
+      const cand = await ctx.db.query(
+        `SELECT e.id, e.source_id, src.slug AS source_slug,
+                CASE WHEN e.local_date < $2 THEN $2 ELSE e.local_date END AS local_date, e.local_time, e.title,
+                e.venue_name, e.address, e.borough, e.lat, e.lng, e.image_url, e.price_tier, e.summary, e.url
+           FROM nycev_events e JOIN nycev_sources src ON src.id = e.source_id
+          WHERE ${fc.where} LIMIT ${MAX_FACET_ROWS}`,
+        fc.params
+      );
+      const hiddenAll = findDuplicates(cand).hidden;
+      const hidden = exclude.length ? findDuplicates(cand.filter((r) => !exclude.includes(r.source_slug))).hidden : hiddenAll;
+
+      const kept = rows.filter((e) => !hidden.has(e.id));
+      const truncated = kept.length > MAX_ROWS;
+      const events = kept.slice(0, MAX_ROWS);
+      for (const e of events) cleanTitles(e);
 
       // 2) category slugs for the returned events
       const byEvent = {};
@@ -163,7 +193,7 @@ export default route({
              FROM nycev_events e JOIN nycev_event_categories ec ON ec.event_id = e.id
             WHERE ${ff.where} LIMIT ${MAX_FACET_ROWS}`,
           ff.params
-        ),
+        ).then((list) => list.filter((r) => !hidden.has(r.event_id))),
       ]);
       const parentOf = {};
       for (const c of cats0) parentOf[c.slug] = c.parent_slug || null;
@@ -182,13 +212,10 @@ export default route({
 
       // 4) source freshness
       //    and per-source counts for the current filters except the source selection itself
-      const fs = buildFilter({ ...opts, exclude: [] }, false);
-      const [sources0, perSource] = await Promise.all([
-        ctx.db.query(`SELECT id, slug, name, last_success_at, stale FROM nycev_sources WHERE enabled = true ORDER BY name`),
-        ctx.db.query(`SELECT e.source_id, COUNT(*) AS n FROM nycev_events e WHERE ${fs.where} GROUP BY e.source_id`, fs.params),
-      ]);
+      //    (from the duplicate candidates above, so a source is not credited with copies the feed hides)
+      const sources0 = await ctx.db.query(`SELECT id, slug, name, last_success_at, stale FROM nycev_sources WHERE enabled = true ORDER BY name`);
       const countBy = {};
-      for (const r of perSource) countBy[r.source_id] = Number(r.n);
+      for (const r of cand) if (!hiddenAll.has(r.id)) countBy[r.source_id] = (countBy[r.source_id] || 0) + 1;
       const sources = sources0.map((r) => ({ slug: r.slug, name: r.name, last_success_at: r.last_success_at, stale: r.stale, count: countBy[r.id] || 0 }));
 
       // The data changes at most a few times a day, so identical queries can be served from the browser/edge

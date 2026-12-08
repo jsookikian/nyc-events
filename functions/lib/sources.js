@@ -35,6 +35,7 @@ export default [
     default_price_tier: "free", // the site lists free things; a stated price on an event still wins,
     default_categories: "community",
     allowed_link_hosts: ["nycforfree.co"],
+    title_category_prefix: true, // cards read "Holiday <title>"; the feed strips the label (lib/dedupe.js stripCategoryPrefix)
     note: "Use /events, not the homepage (homepage lists titles with no dates). robots.txt bans named AI crawlers (GPTBot, ClaudeBot, ...) but allows '*'; user chose to include (decisions.md, Q44). Mostly free brand pop-ups and multi-week date ranges (start/end date + daily hours), so expect range events; no price wording on the card (all listed as free). ~113 cards in one static HTML list, 14 chunks; some cards embed JSON blobs (wasted chars). Cloudflare-fronted but served 200 to the honest UA.",
   },
   {
