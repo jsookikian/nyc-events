@@ -23,6 +23,7 @@ const MAX_JOBS_PER_TICK = 3;
 // at most MAX_CHAIN one-off bookings per cron period. Claims are atomic, so an overlapping tick is harmless.
 const MAX_CHAIN = 6;
 const CHAIN_GAP_S = 20;
+const MAX_FOLLOWUPS_PER_HOUR = 40;
 
 async function runJob(ctx, job) {
   if (job.kind === "ingest") {
@@ -70,7 +71,13 @@ export default route({
       if (reaped || dispatched) log.push(`reaped=${reaped} dispatched=${dispatched}`);
       // Book the follow-up BEFORE running jobs: a slow model call can push this tick past the platform's time
       // limit, which kills it outright, and a killed tick must still hand the backlog to the next one.
-      if (chain < MAX_CHAIN) {
+      // The scheduler does not hand requestFunctionParams to the body reliably, so the hard cap is in the database:
+      // at most MAX_FOLLOWUPS_PER_HOUR follow-up bookings (tick-log rows with "next=") in the last hour.
+      const recent = await ctx.db.query(
+        `SELECT count(*) AS n FROM nycev_tick_log WHERE at > $1 AND note LIKE '%next=%'`,
+        [new Date(Date.now() - 3600 * 1000).toISOString()],
+      );
+      if (chain < MAX_CHAIN && Number(recent[0].n) < MAX_FOLLOWUPS_PER_HOUR) {
         const runOn = new Date(Date.now() + CHAIN_GAP_S * 1000);
         const due = await ctx.db.query(`SELECT id FROM nycev_jobs WHERE status = 'queued' AND run_after <= $1 LIMIT 1`, [runOn.toISOString()]);
         if (due.length) {
