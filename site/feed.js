@@ -256,6 +256,8 @@
     return state.from === state.to ? fmtDay(state.from, o) : fmtDay(state.from, o) + "\u2013" + fmtDay(state.to, o);
   }
   function setWhen(id) {
+    // tapping the active preset again turns it off, back to the default week
+    if (id === state.when && id !== "week") id = "week";
     if (id === "custom" && !state.from) { var cr = currentRange(); state.from = cr.from; state.to = cr.to; }
     state.when = id;
     syncControls();
@@ -1066,7 +1068,7 @@
     if (sourcesOff()) actions.push({ label: "Show all sources", fn: function () { setExclude([]); syncControls(); } });
     if (!state.more) actions.push({ label: "All boroughs", fn: function () { state.more = true; syncControls(); schedule(0); } });
     if (state.when !== "week" && state.when !== "custom") actions.push({ label: "Show the whole week", fn: function () { setWhen("week"); } });
-    else actions.push({ label: "Look 30 days out", fn: function () { state.from = state.today; state.to = addDays(state.today, 29); setWhen("custom"); } });
+    else actions.push({ label: "Look 30 days out", fn: function () { state.from = state.today; state.to = addDays(state.today, 29); state.when = "custom"; syncControls(); schedule(0); } });
     return stateBox("empty", "Nothing matches yet", "No events for these dates and filters. Try widening them.", actions);
   }
 
