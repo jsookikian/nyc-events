@@ -1,7 +1,7 @@
 /* {
   "function-description": {
     "title": "Admin actions",
-    "description": "POST JSON. {action:'enqueue', kind:'ingest'|'classify', slug?} queues a job for the next tick; {action:'retry'} makes all queued/failed jobs due now; {action:'review', id, decision:'approve'|'reject'} sets an event's status and locks it against re-scrape overwrites.",
+    "description": "POST JSON. {action:'enqueue', kind:'ingest'|'classify'|'geocode', slug?} queues a job for the next tick; {action:'retry'} makes all queued/failed jobs due now; {action:'review', id, decision:'approve'|'reject'} sets an event's status and locks it against re-scrape overwrites.",
     "public": true,
     "exported": false
   }
@@ -23,6 +23,7 @@ export default route({
     try {
       if (body.action === "enqueue") {
         if (body.kind === "classify") return json({ ok: true, queued: await enqueue(ctx, "classify", null, new Date()) });
+        if (body.kind === "geocode") return json({ ok: true, queued: await enqueue(ctx, "geocode", null, new Date()) });
         if (body.kind === "ingest") {
           const s = await ctx.db.query(`SELECT id, extractor FROM nycev_sources WHERE slug = $1`, [String(body.slug || "")]);
           if (!s.length) return json({ ok: false, error: "unknown source" }, { status: 404 });
@@ -30,7 +31,7 @@ export default route({
           const kind = s[0].extractor === "jsonld" ? "ingest" : "extract-plan";
           return json({ ok: true, kind, queued: await enqueue(ctx, kind, s[0].id, new Date()) });
         }
-        return json({ ok: false, error: "kind must be ingest or classify" }, { status: 400 });
+        return json({ ok: false, error: "kind must be ingest, classify or geocode" }, { status: 400 });
       }
       if (body.action === "retry") {
         // Make every waiting or failed job due immediately and give failed ones a fresh set of attempts.

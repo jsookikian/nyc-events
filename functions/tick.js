@@ -11,7 +11,10 @@ import { route, json } from "../system/serverless";
 import { runIngest } from "./lib/ingest-run.js";
 import { runClassify } from "./lib/classify-run.js";
 import { runExtractPlan, runExtractChunkJob } from "./lib/extract-run.js";
+import { runGeocodeBackfill } from "./lib/geocode-backfill.js";
 import { enqueue, reap, dispatch, claim, succeed, fail } from "./lib/queue.js";
+
+const nyToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 
 const START_NEW_JOB_BEFORE_MS = 3000; // classify takes ~3-4 s; keep the whole tick well under the 10 s budget
 const MAX_JOBS_PER_TICK = 3;
@@ -38,6 +41,10 @@ async function runJob(ctx, job) {
     const res = job.kind === "extract-plan" ? await runExtractPlan(ctx, job) : await runExtractChunkJob(ctx, job);
     return { ok: res.ok !== false, summary: JSON.stringify(res).slice(0, 600), res };
   }
+  if (job.kind === "geocode") {
+    const res = await runGeocodeBackfill(ctx, nyToday());
+    return { ok: res.ok !== false, summary: JSON.stringify(res).slice(0, 600), res };
+  }
   // An unknown kind can never succeed, so fail it for good instead of retrying.
   return { ok: false, permanent: true, summary: `unknown job kind '${job.kind}'`, res: {} };
 }
@@ -61,6 +68,10 @@ export default route({
             await succeed(ctx, job, new Date(), out.summary);
             if (job.kind === "ingest" || job.kind === "extract-chunk" || (job.kind === "classify" && Number(out.res.remainingGroups) > 0)) {
               await enqueue(ctx, "classify", null, new Date());
+            }
+            // New rows may lack coordinates (the ingest geocoding budget defers lookups); keep backfilling while work remains.
+            if (job.kind === "ingest" || job.kind === "extract-chunk" || (job.kind === "geocode" && Number(out.res.deferred) > 0)) {
+              await enqueue(ctx, "geocode", null, new Date());
             }
             log.push(`${job.kind}#${job.attempts} ok`);
           } else {

@@ -35,7 +35,8 @@
   }
 
   function render(d) {
-    document.getElementById("asof").textContent = "As of " + when(d.now) + " \u00b7 " + d.byStatus.map(function (s) { return s.n + " " + s.status; }).join(" \u00b7 ") + " \u00b7 " + d.unclassified + " unclassified";
+    document.getElementById("asof").textContent = "As of " + when(d.now) + " \u00b7 " + d.byStatus.map(function (s) { return s.n + " " + s.status; }).join(" \u00b7 ") + " \u00b7 " + d.unclassified + " unclassified"
+      + (d.coverage && d.coverage.pct != null ? " \u00b7 on the map: " + d.coverage.located + "/" + d.coverage.placeable + " upcoming (" + d.coverage.pct + "%)" : "");
 
     var st = rowsOf("sources");
     d.sources.forEach(function (s) {
