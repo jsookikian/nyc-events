@@ -37,7 +37,11 @@ export function mapTribeEvent(e, fallbackLocation = null) {
   if (!e || !e.title || !e.start_date) return null;
   const v = e.venue && !Array.isArray(e.venue) && e.venue.venue ? e.venue : null;
   const location = v
-    ? { name: decodeEntities(v.venue), address: [v.address, v.city, v.state || v.stateprovince, v.zip].filter(Boolean).join(", ") || undefined }
+    ? {
+        name: decodeEntities(v.venue),
+        // A venue with no street address (e.g. "Urban Farm") is inside the source's default location.
+        address: [v.address, v.city, v.state || v.stateprovince, v.zip].filter(Boolean).join(", ") || (fallbackLocation && fallbackLocation.address) || undefined,
+      }
     : fallbackLocation
       ? { name: fallbackLocation.name, address: fallbackLocation.address }
       : undefined;

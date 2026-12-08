@@ -26,6 +26,43 @@ export default [
     allowed_image_hosts: ["prospectpark.org"],
     note: "WordPress + The Events Calendar; its REST API is paged (50/page, ~130 events in 90 days). cost is free text ('Free', 'Free, Registration Required', 'Free with Rink Admission', '$85', 'Prices Vary'). robots.txt allows all. See docs/source-notes.md (Sources v2).",
   },
+  // ---- More sites on The Events Calendar REST API (Sources v3, 2026-12-08). Same rung as Prospect Park: no model
+  // calls. default_location fills in when an event's venue is empty. All robots.txt allow /wp-json for '*'.
+  ...[
+    ["green-wood", "Green-Wood Cemetery", "green-wood.com", "learning/tour", { name: "Green-Wood Cemetery", address: "500 25th St, Brooklyn, NY 11232" }],
+    ["queens-botanical", "Queens Botanical Garden", "queensbotanical.org", "outdoors", { name: "Queens Botanical Garden", address: "43-50 Main St, Flushing, NY 11355" }],
+    ["queens-farm", "Queens County Farm Museum", "queensfarm.org", "family,outdoors", { name: "Queens County Farm Museum", address: "73-50 Little Neck Pkwy, Floral Park, NY 11004" }],
+    ["fort-tryon", "Fort Tryon Park Trust", "forttryonparktrust.org", "outdoors", { name: "Fort Tryon Park", address: "Fort Tryon Park, New York, NY 10040" }],
+    ["randalls-island", "Randall's Island Park Alliance", "randallsisland.org", "outdoors", { name: "Randall's Island Park", address: "Randall's Island Park, New York, NY 10035" }],
+    ["riverside-park", "Riverside Park Conservancy", "riversideparknyc.org", "outdoors", { name: "Riverside Park", address: "Riverside Park, New York, NY 10025" }],
+    ["flatiron-nomad", "Flatiron NoMad Partnership", "flatironnomad.nyc", "community", { name: "Flatiron NoMad", address: "Flatiron District, New York, NY 10010" }],
+    ["van-cortlandt-house", "Van Cortlandt House Museum", "vchm.org", "learning/tour", { name: "Van Cortlandt House Museum", address: "6036 Broadway, Bronx, NY 10471" }],
+    ["staten-island-museum", "Staten Island Museum", "statenislandmuseum.org", "learning", { name: "Staten Island Museum", address: "1000 Richmond Terrace, Staten Island, NY 10301" }],
+    ["louis-armstrong-house", "Louis Armstrong House Museum", "louisarmstronghouse.org", "music", { name: "Louis Armstrong House Museum", address: "34-56 107th St, Corona, NY 11368" }],
+    ["wyckoff", "Wyckoff House Museum", "wyckoffmuseum.org", "learning", { name: "Wyckoff House Museum", address: "5816 Clarendon Rd, Brooklyn, NY 11203" }],
+    ["poets-house", "Poets House", "poetshouse.org", "arts/writing", { name: "Poets House", address: "10 River Terrace, New York, NY 10282" }],
+    ["mocada", "MoCADA", "mocada.org", "arts", { name: "MoCADA", address: "80 Hanson Pl, Brooklyn, NY 11217" }],
+    // Volunteer days and free programs in parks across all five boroughs; the park is named in the title, not the venue.
+    ["city-parks-foundation", "City Parks Foundation", "cityparksfoundation.org", "community/volunteer", { name: "NYC park", address: "New York, NY" }],
+  ].map(([slug, name, host, cats, loc]) => ({
+    slug, name, source_type: "venue", ingestion_method: "api",
+    url: `https://${host}/wp-json/tribe/events/v1/events`, extractor: "tribe-api", enabled: true,
+    default_categories: cats, default_location: loc,
+    allowed_link_hosts: [host], allowed_image_hosts: [host],
+  })),
+  {
+    slug: "luma-nyc",
+    name: "Luma (NYC popular)",
+    source_type: "aggregator_platform",
+    ingestion_method: "web_calendar",
+    url: "https://luma.com/nyc",
+    extractor: "jsonld",
+    enabled: true,
+    default_categories: "community",
+    allowed_link_hosts: ["luma.com", "lu.ma"],
+    allowed_image_hosts: ["lumacdn.com"],
+    note: "City page serves ~20 'popular' events as JSON-LD (ItemList > ListItem > Event); tech/startup-leaning. Locations are often only 'New York, NY' plus lat/lng (exact address hidden until RSVP). robots.txt has no rule for '*'. Registry source (manifesto), marked optional there.",
+  },
   {
     slug: "the-skint",
     name: "The Skint",

@@ -1,13 +1,13 @@
 /* {
   "function-description": {
     "title": "Ingest tick",
-    "description": "Scheduler callback. Reaps stuck jobs, enqueues the daily ingest per source, then runs due jobs from nycev_jobs within a small time budget. PRIVATE and NOT EXPORTED: only the platform scheduler calls it. Always answers 2xx once a failure is recorded in the job row, because a failed scheduler run is never retried.",
+    "description": "Scheduler callback. Reaps stuck jobs, enqueues the daily ingest per source, then runs due jobs from nycev_jobs within a small time budget; books a follow-up tick (up to 6 in a row) while due work remains. PRIVATE and NOT EXPORTED: only the platform scheduler calls it. Always answers 2xx once a failure is recorded in the job row, because a failed scheduler run is never retried.",
     "public": false,
     "exported": false
   }
 } */
 
-import { route, json } from "../system/serverless";
+import { route, json, readBody, scheduleTask } from "../system/serverless";
 import { runIngest } from "./lib/ingest-run.js";
 import { runClassify } from "./lib/classify-run.js";
 import { runExtractPlan, runExtractChunkJob } from "./lib/extract-run.js";
@@ -18,6 +18,11 @@ const nyToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_
 
 const START_NEW_JOB_BEFORE_MS = 3000; // classify takes ~3-4 s; keep the whole tick well under the 10 s budget
 const MAX_JOBS_PER_TICK = 3;
+// Follow-up ticks: a tick that leaves due work books one more tick CHAIN_GAP_S later, up to MAX_CHAIN in a row,
+// so a backlog drains in minutes instead of one job per 15-minute cron tick. The cron tick starts each chain at 0;
+// at most MAX_CHAIN one-off bookings per cron period. Claims are atomic, so an overlapping tick is harmless.
+const MAX_CHAIN = 6;
+const CHAIN_GAP_S = 20;
 
 async function runJob(ctx, job) {
   if (job.kind === "ingest") {
@@ -53,6 +58,11 @@ export default route({
   async POST(request, ctx) {
     const t0 = Date.now();
     const log = [];
+    let chain = 0;
+    try {
+      const body = await readBody(request);
+      chain = Math.min(MAX_CHAIN, Math.max(0, parseInt(body && body.chain, 10) || 0));
+    } catch (_) {}
     try {
       const now = new Date();
       const reaped = await reap(ctx, now);
@@ -83,11 +93,30 @@ export default route({
           log.push(`${job.kind}#${job.attempts} ${dead ? "FAILED" : "retry"}: ${String((e && e.message) || e).slice(0, 120)}`);
         }
       }
+      if (chain < MAX_CHAIN) {
+        const runOn = new Date(Date.now() + CHAIN_GAP_S * 1000);
+        const due = await ctx.db.query(`SELECT id FROM nycev_jobs WHERE status = 'queued' AND run_after <= $1 LIMIT 1`, [runOn.toISOString()]);
+        if (due.length) {
+          try {
+            await scheduleTask(ctx, {
+              title: "NYC events tick (follow-up)",
+              runOn,
+              requestingObjectId: `ingest-tick-chain-${Date.now()}`,
+              requestType: "tick-chain",
+              requestFunction: "tick",
+              requestFunctionParams: { chain: chain + 1 },
+            });
+            log.push(`next=${chain + 1}`);
+          } catch (e) {
+            log.push(`follow-up not booked: ${String((e && e.message) || e).slice(0, 120)}`);
+          }
+        }
+      }
       if (!log.length) log.push("idle");
     } catch (e) {
       log.push(`tick error: ${String((e && e.message) || e).slice(0, 200)}`);
     }
-    const note = `${log.join("; ")} ms=${Date.now() - t0}`;
+    const note = `${chain ? `chain=${chain} ` : ""}${log.join("; ")} ms=${Date.now() - t0}`;
     try {
       await ctx.db.query(`INSERT INTO nycev_tick_log (at, note) VALUES ($1, $2)`, [new Date().toISOString(), note]);
     } catch (_) {}

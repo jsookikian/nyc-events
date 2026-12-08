@@ -160,3 +160,13 @@ Comedy Cellar (no dates in text), Lincoln Center (calendar URL redirects home), 
 
 The html-llm sources each add ~1-3 chunks a day to a queue that currently runs ~1 model call per 15-minute tick, so
 fix tick throughput before enabling several of them.
+
+## Sources v3 (2026-12-08): more structured sources from the manifesto + a wider probe
+
+Re-probed the manifesto registry and ~140 NYC org sites for structured calendars (JSON-LD, The Events Calendar REST API, RSS/iCal).
+
+- **Added, tribe-api (no model calls):** green-wood, queens-botanical, queens-farm, fort-tryon, randalls-island, riverside-park, flatiron-nomad, van-cortlandt-house, staten-island-museum, louis-armstrong-house, wyckoff, poets-house, mocada, city-parks-foundation. ~290 events in 90 days at probe time.
+- **Added, jsonld:** luma-nyc (registry source; city page is an ItemList of 20 Events). The JSON-LD extractor now accepts Event subtypes and ItemList/@graph nesting.
+- **Skipped:** LES Ecology Center (tribe, but 67 rows are compost drop-off sites titled by location); TodayTix (TheaterEvent startDate is the run's opening date, so long runs would look like one-night events); NYC Open Data permitted events (no links, mostly street closures); NYC Parks events (403 to our UA, and the Open Data listing stopped in 2019).
+- **Blocked to our honest UA (Q44: stay out):** Screen Slate (403 now), nycgovparks.org, Hudson River Park, MoMA, AMNH, Met (429), Brooklyn Museum (429), Strand / McNally Jackson / Greenlight / Book Culture / WORD (403), Tenement Museum, NY Historical.
+- **Still html-llm candidates:** Whitney, Bronx Museum, Wave Hill, MCNY, Elsewhere, Brooklyn Bridge Park, Issue Project Room, Lincoln Center, BRIC, National Sawdust, NY Society Library (AI-ban, allowed per Q44), Salmagundi. Hold until the chained ticks are proven live.
