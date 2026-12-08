@@ -34,7 +34,7 @@
       return Array.isArray(v) ? v.filter(function (x) { return typeof x === "string"; }) : [];
     } catch (_) { return []; }
   }
-  function loadBase() { try { var b = localStorage.getItem("nycev.base"); return b === "light" || b === "dark" ? b : "streets"; } catch (_) { return "streets"; } }
+  function loadBase() { try { var b = localStorage.getItem("nycev.base"); return b === "light" || b === "streets" ? b : "dark"; } catch (_) { return "dark"; } }
   function saveExclude() { try { localStorage.setItem("nycev.exclude", JSON.stringify(state.exclude)); } catch (_) {} }
   function loadFilters() {
     try {
@@ -516,19 +516,32 @@
       .catch(function () { mapNote("Couldn't find that address. Try a street address in NYC."); });
   });
 
-  // ---------- basemaps (OSM only; Light/Dark restyle the tiles with CSS) ----------
-  var OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+  // ---------- basemaps: Esri's muted gray canvas (dark is the default; labels are a second layer) or plain OpenStreetMap ----------
+  var ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/{name}/MapServer/tile/{z}/{y}/{x}";
+  var ESRI_OPTS = { maxZoom: 19, maxNativeZoom: 16 };
   var BASES = {
-    streets: { opts: { maxZoom: 19 } },
-    light: { opts: { maxZoom: 19, className: "f-t-light" } },
-    dark: { opts: { maxZoom: 19, className: "f-t-dark" } }
+    dark: { url: ESRI.replace("{name}", "World_Dark_Gray_Base"), ref: ESRI.replace("{name}", "World_Dark_Gray_Reference"), opts: ESRI_OPTS },
+    light: { url: ESRI.replace("{name}", "World_Light_Gray_Base"), ref: ESRI.replace("{name}", "World_Light_Gray_Reference"), opts: ESRI_OPTS },
+    streets: { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", opts: { maxZoom: 19 } }
   };
+  function baseLayer(L) {
+    var b = BASES[state.base], t = L.tileLayer(b.url, b.opts);
+    // place names stay quiet: only from neighbourhood zoom, and dimmed so the pins lead
+    return b.ref ? L.layerGroup([t, L.tileLayer(b.ref, { maxZoom: 19, maxNativeZoom: 16, minZoom: 13, opacity: 0.55 })]) : t;
+  }
+  function syncAttr() {
+    $("ma-attr").innerHTML = state.base === "streets"
+      ? '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors'
+      : 'Basemap &copy; Esri, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors';
+    document.documentElement.setAttribute("data-mapbase", state.base);
+  }
   var tiles = null, tilesBase = null, nearLayer = null;
   function applyBase(L) {
     if (!map || tilesBase === state.base) return;
     if (tiles) map.removeLayer(tiles);
-    tiles = L.tileLayer(OSM_URL, BASES[state.base].opts).addTo(map);
+    tiles = baseLayer(L).addTo(map);
     tilesBase = state.base;
+    syncAttr();
   }
   function setBase(b) {
     state.base = b;
@@ -546,18 +559,25 @@
   function placeKind(g) { var t = tierOf(g.ev[0]); return g.ev.every(function (e) { return tierOf(e) === t; }) ? t : "mix"; }
   function pinLabel(g) { return g.ev.length > 1 ? String(g.ev.length) : timeText(g.ev[0], true); }
   function pinIcon(L, g, on) {
-    // a tag coloured by price (the time, or how many dates a place has); its pointer sits on the exact coordinate
+    // a dot coloured by price, centred on the place; a place with several dates shows how many,
+    // and the selected place grows a label with its time or count
+    var n = g.ev.length;
     return L.divIcon({
       className: "f-pinwrap",
-      html: '<div class="f-pill ' + placeKind(g) + (g.ev.length > 1 ? " multi" : "") + (on ? " on" : "") + '">' + pinLabel(g) + "</div>",
-      iconSize: [0, 0], iconAnchor: [0, 0], tooltipAnchor: [0, -40]
+      html: '<div class="f-mpin ' + placeKind(g) + (n > 1 ? " multi" : "") + (on ? " on" : "") + '">' + (n > 1 ? n : "") +
+        (on ? '<span class="f-mpin-lbl">' + esc(n > 1 ? shortName(g.ev[0].venue_name) || pinLabel(g) : pinLabel(g)) + "</span>" : "") + "</div>",
+      iconSize: [0, 0], iconAnchor: [0, 0], tooltipAnchor: [0, -12]
     });
   }
+  function shortName(v) { v = String(v || "").trim(); return v.length > 28 ? v.slice(0, 27) + "\u2026" : v; }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function clusterIcon(L, c) {
-    var n = 0;
-    c.getAllChildMarkers().forEach(function (m) { n += m.options.evCount || 1; });
-    var size = n > 99 ? 56 : n > 24 ? 48 : 40;
-    return L.divIcon({ className: "", html: '<div class="f-cluster" style="width:' + size + "px;height:" + size + 'px">' + n + "</div>", iconSize: [size, size] });
+    // a white disc sized by event count; the green arc around it is the share that is free
+    var n = 0, free = 0;
+    c.getAllChildMarkers().forEach(function (m) { n += m.options.evCount || 1; free += m.options.freeCount || 0; });
+    var size = Math.round(Math.min(64, 30 + 7 * Math.log2(n))), pct = Math.round(100 * free / n);
+    return L.divIcon({ className: "", iconSize: [size, size],
+      html: '<div class="f-cluster" style="width:' + size + "px;height:" + size + "px;--free:" + pct + '%"><span>' + n + "</span></div>" });
   }
   function detailLink(e, text, cls) {
     var a = el("a", text, cls);
@@ -607,7 +627,7 @@
           map.getContainer().style.cursor = state.pick ? "crosshair" : "";
           $("map-note").textContent = state.pick ? "Tap the map to set the center." : "";
         });
-        btn("Change map style", "\u25d0", function () { setBase(state.base === "streets" ? "light" : state.base === "light" ? "dark" : "streets"); });
+        btn("Change map style", "\u25d0", function () { setBase(state.base === "dark" ? "light" : state.base === "light" ? "streets" : "dark"); });
         return box;
       }
     });
@@ -818,7 +838,7 @@
       var canHover = window.matchMedia("(hover: hover)").matches;
       order.forEach(function (k) {
         var g = groupsByKey[k], n = g.ev.length;
-        var m = L.marker([g.lat, g.lng], { icon: pinIcon(L, g, k === selKey), evCount: n, keyboard: true, riseOnHover: true });
+        var m = L.marker([g.lat, g.lng], { icon: pinIcon(L, g, k === selKey), evCount: n, freeCount: g.ev.filter(isFreeEv).length, keyboard: true, riseOnHover: true });
         m.on("add", function () {
           var node = m.getElement();
           if (node) node.setAttribute("aria-label", (g.ev[0].venue_name || "Event location") + ", " + n + (n === 1 ? " event" : " events"));
@@ -1092,7 +1112,7 @@
       if (!box || detailId !== e.id) return;
       var pt = [Number(e.lat), Number(e.lng)];
       dmap = L.map(box, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, touchZoom: false, boxZoom: false, keyboard: false }).setView(pt, 15);
-      L.tileLayer(OSM_URL, BASES[state.base].opts).addTo(dmap);
+      baseLayer(L).addTo(dmap);
       L.marker(pt, { interactive: false, keyboard: false, icon: L.divIcon({ className: "f-pinwrap", html: '<div class="f-pill ' + tierOf(e).replace("unlisted", "mix") + '">' + timeText(e, true) + "</div>", iconSize: [0, 0], iconAnchor: [0, 0] }) }).addTo(dmap);
     }).catch(function () { var b = $("d-map"); if (b) b.hidden = true; });
   }
