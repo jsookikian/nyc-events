@@ -14,6 +14,9 @@ import { enqueue } from "./queue.js";
 
 const BASE_CHUNK_CHARS = 1400; // small on purpose: one model call per job must stay well inside the 10 s budget
 const MIN_CHARS = 500;
+// A timed-out chunk is halved until it is this small: output length, not input, is what outruns the budget
+// (five multi-week courses in ~700 chars came back as ~19 items), so even short chunks may need a split.
+const SPLIT_MIN_CHARS = 300;
 const HORIZON_DAYS = 90;
 // Recurring series are expanded HORIZON_DAYS ahead at extraction time, and unchanged chunks are never re-extracted,
 // so a chunk that produced a rule is re-queued after this many days to keep the window topped up.
@@ -195,7 +198,7 @@ export async function runExtractChunkJob(ctx, job) {
   // Adaptive retry: a chunk that already failed once (typically a model call that outran the time budget)
   // is split in half and the halves are queued as new jobs, instead of retrying the same size.
   // Only when the previous attempt timed out (reaped); other failures retry at the same size.
-  if (job.attempts > 1 && /timed out/i.test(job.last_error || "") && text.length > MIN_CHARS * 2) {
+  if (job.attempts > 1 && /timed out/i.test(job.last_error || "") && text.length > SPLIT_MIN_CHARS) {
     const lines = text.split("\n");
     let acc = 0;
     let cut = 0;
@@ -327,12 +330,15 @@ export async function runExtractChunkJob(ctx, job) {
   if (rows.length) await writeEvents(ctx, src, rows, cats, runStart);
   // Replace stale generated rows (a changed rule or time yields a new key/starts_at, so the old rows would linger):
   // hide future llm-rule rows of this series that this extraction no longer produced. Reviewed rows are never touched.
+  // A prefix compare, not LIKE: the database caps LIKE patterns at 50 bytes and these keys start with a full URL.
+  // Keys are cut to 500 chars in push(), so the prefix is cut the same way.
   for (const base of recBases) {
+    const prefix = (base + "#rec:").slice(0, 500);
     await ctx.db.query(
       `UPDATE nycev_events SET missing_since = $2
-       WHERE source_id = $1 AND extraction_method = 'llm-rule' AND source_event_key LIKE $3 ESCAPE '\\'
+       WHERE source_id = $1 AND extraction_method = 'llm-rule' AND substr(source_event_key, 1, $4) = $3
          AND starts_at >= $2 AND fetched_at < $2 AND missing_since IS NULL AND reviewed = false`,
-      [src.id, runStart, base.replace(/[\\%_]/g, "\\$&") + "#rec:%"],
+      [src.id, runStart, prefix, prefix.length],
     );
   }
   await ctx.db.query(

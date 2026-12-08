@@ -175,7 +175,8 @@ export async function extractChunk(ctx, { chunk, src, tz = "America/New_York" })
     `"u":the single most relevant \u27e6url\u27e7 for the event or null,"r":recurrence wording like "every third Thursday" or null,"x":"YYYY-MM-DD" last date when the item is ONE continuous run longer than 7 days (an exhibition, sale or pop-up), else null,"rule":recurrence rule object (or list) or null}. ` +
     `${RECURRENCE_PROMPT_HINT}\n` +
     `For such a continuous run return ONE item only: "d" = its actual start date as the page gives it (it may be before today) and "x" = its last date. ` +
-    `Separate dated sessions (classes on different days, weekly meetings, a short multi-day event of 7 days or fewer) stay separate items, one per date. ` +
+    `A course or series that meets on the same weekday(s) across a date range ("4 Week Quilting 101 January 7\u201328, Thursday", "Thursdays Nov 12 - Dec 17") is ONE item: "d" = its first date and "rule" = weekly rule(s) on that weekday with "until" = its last date. ` +
+    `Other separate dated sessions (classes on different days, a short multi-day event of 7 days or fewer) stay separate items, one per date. ` +
     `A date without a year means the next occurrence on or after today. Skip navigation, ads, past events and undated items; at most 30. ` +
     `Be thorough: include every dated event, including each separate date of a multi-day event. Reply with only the JSON array.\n\nPAGE TEXT:\n${chunk}`;
   const t0 = Date.now();
