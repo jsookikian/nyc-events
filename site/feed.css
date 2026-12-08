@@ -82,7 +82,7 @@ html.f-noscroll, html.f-noscroll body { overflow: hidden; }
 .f-cardwrap { position: relative; }
 .f-card { display: grid; grid-template-columns: 4.4em minmax(0, 1fr) auto; gap: 2px 12px; align-items: start; padding: 13px 48px 13px 10px; margin: 0 -10px; border-radius: var(--radius); color: var(--ink); text-decoration: none; }
 .f-card:hover { background: color-mix(in srgb, var(--surface) 65%, transparent); }
-.f-card[aria-current="true"] { background: var(--surface); box-shadow: 0 0 0 2px var(--ink); }
+.f-card[aria-current="true"] { background: var(--surface); box-shadow: inset 0 0 0 2px var(--ink); } /* inset, so the day heading above cannot cover its top edge */
 .f-ctime { font: 700 14px/1.4 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; padding-top: 1px; }
 .f-cday { display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
 .f-cbody { display: grid; gap: 2px; min-width: 0; }
