@@ -384,7 +384,8 @@
   $("tab-map").addEventListener("click", function () { setView("map"); });
   $("ma-back").addEventListener("click", function () { setView("list"); });
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && state.view === "map" && !document.querySelector("dialog[open]") && !document.querySelector(".leaflet-popup")) setView("list");
+    if (e.key !== "Escape" || state.view !== "map" || document.querySelector("dialog[open]")) return;
+    if (selKey) setSelected(null); else setView("list");
   });
 
   // ---------- map app: full-screen map, anchored mini cards, a sheet that follows the viewport ----------
@@ -476,14 +477,15 @@
 
   // ---------- pins, clusters, mini cards ----------
   var cluster = null, markers = {}, groupsByKey = {}, selKey = null, lastSig = "", controlsAdded = false;
-  function placeKind(g) { var f = g.ev.filter(isFreeEv).length; return f === g.ev.length ? "free" : f === 0 ? "paid" : "mix"; }
-  function pinLabel(g) { return g.ev.length > 1 ? g.ev.length + " events" : timeText(g.ev[0], true); }
+  // free / paid / unlisted when every date at the place agrees, otherwise "mix"
+  function placeKind(g) { var t = tierOf(g.ev[0]); return g.ev.every(function (e) { return tierOf(e) === t; }) ? t : "mix"; }
+  function pinLabel(g) { return g.ev.length > 1 ? String(g.ev.length) : timeText(g.ev[0], true); }
   function pinIcon(L, g, on) {
-    // a pill (time, or the count for a venue with several dates) coloured by price; its pointer sits on the exact coordinate
+    // a tag coloured by price (the time, or how many dates a place has); its pointer sits on the exact coordinate
     return L.divIcon({
       className: "f-pinwrap",
-      html: '<div class="f-pill ' + placeKind(g) + (on ? " on" : "") + '">' + pinLabel(g) + "</div>",
-      iconSize: [0, 0], iconAnchor: [0, 0], popupAnchor: [0, -42], tooltipAnchor: [0, -42]
+      html: '<div class="f-pill ' + placeKind(g) + (g.ev.length > 1 ? " multi" : "") + (on ? " on" : "") + '">' + pinLabel(g) + "</div>",
+      iconSize: [0, 0], iconAnchor: [0, 0], tooltipAnchor: [0, -40]
     });
   }
   function clusterIcon(L, c) {
@@ -502,15 +504,6 @@
     });
     return a;
   }
-  function miniCard(e) {
-    var c = el("div", null, "f-mc");
-    var top = el("div", null, "f-mc-top");
-    top.appendChild(el("span", whenText(e), "w"));
-    top.appendChild(priceBadge(e));
-    c.appendChild(top);
-    c.appendChild(detailLink(e, e.title, "t"));
-    return c;
-  }
   function placeSub(g) {
     var f = g.ev[0];
     return f.address ? f.address + (f.borough ? " \u00b7 " + f.borough : "") : (f.borough || "");
@@ -521,33 +514,9 @@
     g.ev.slice(0, 2).forEach(function (e) {
       box.appendChild(el("span", fmtDay(e.local_date, { weekday: "short" }) + " " + timeText(e) + " \u00b7 " + e.title));
     });
-    if (g.ev.length > 2) box.appendChild(el("span", "+" + (g.ev.length - 2) + " more \u00b7 click for details", "more"));
+    if (g.ev.length > 2) box.appendChild(el("span", "+" + (g.ev.length - 2) + " more \u00b7 click to see all", "more"));
     return box;
   }
-  function popBody(g) {
-    var box = el("div", null, "f-pop");
-    var head = el("div", null, "f-pop-h");
-    head.appendChild(el("h3", g.ev[0].venue_name || "Event location"));
-    var sub = placeSub(g);
-    if (sub) head.appendChild(el("p", sub, "ad"));
-    box.appendChild(head);
-    var list = el("div", null, "f-pop-l");
-    g.ev.slice(0, 4).forEach(function (e) { list.appendChild(miniCard(e)); });
-    box.appendChild(list);
-    var foot = el("div", null, "f-pop-f");
-    if (g.ev.length > 4) {
-      var b = el("button", "All " + g.ev.length + " dates", "f-link");
-      b.type = "button";
-      b.addEventListener("click", function () { setSnap("full"); scrollPanelTo(g.key); });
-      foot.appendChild(b);
-    }
-    var d = el("a", "Directions \u2197", "f-link");
-    d.href = mapsHref(g.ev[0], true); d.target = "_blank"; d.rel = "noopener noreferrer";
-    foot.appendChild(d);
-    box.appendChild(foot);
-    return box;
-  }
-
   // ---------- map controls ----------
   function addMapControls(L) {
     if (controlsAdded) return;
@@ -603,23 +572,24 @@
       markers[key].setZIndexOffset(1000);
       if (opts.focus) {
         var m = markers[key], g = groupsByKey[key];
-        cluster.zoomToShowLayer(m, function () {
-          map.setView([g.lat, g.lng], Math.max(map.getZoom(), 16), { animate: true });
-          m.openPopup();
-        });
+        cluster.zoomToShowLayer(m, function () { map.setView([g.lat, g.lng], Math.max(map.getZoom(), 16), { animate: true }); });
+      }
+      // a chosen place opens in the sheet (half height on phones) instead of a popup over the map
+      if (isMobile()) {
+        if ($("ma-sheet").getAttribute("data-snap") !== "half") setSnap("half");
+        // keep the chosen tag in the strip of map left above the sheet
+        setTimeout(function () {
+          var gk = groupsByKey[key]; if (!gk || selKey !== key) return;
+          var pt = map.latLngToContainerPoint([gk.lat, gk.lng]), want = Math.max(150, (map.getSize().y - $("ma-sheet").offsetHeight) * 0.55);
+          if (Math.abs(pt.y - want) > 40 || pt.x < 30 || pt.x > map.getSize().x - 30) map.panBy([pt.x - map.getSize().x / 2, pt.y - want], { animate: true });
+        }, opts.focus ? 700 : 300);
       }
     }
-    if (!key && map && !opts.noClose) map.closePopup();
-    updatePanel(opts.scroll);
+    updatePanel(!!key);
   }
   function hoverPin(key, on) {
     var m = markers[key]; if (!m || !m._icon) return;
     var d = m._icon.firstChild; if (d) d.classList.toggle("hover", on);
-  }
-  function scrollPanelTo(key) {
-    var ul = $("panel-list");
-    var on = ul.querySelector('.f-place[data-key="' + key + '"]');
-    if (on) ul.scrollTop = Math.max(0, on.offsetTop - ul.offsetTop - 6);
   }
   var SNAPS = ["peek", "half", "full"];
   function setSnap(s) {
@@ -656,57 +626,81 @@
   })();
 
   function groupDistance(g) { return state.near ? miles(state.near, { lat: g.lat, lng: g.lng }) : null; }
-  function updatePanel(scrollToSel) {
+  function placeHeadText(g, box) {
+    box.appendChild(el("span", g.ev[0].venue_name || "Event location", "nm"));
+    var sub = placeSub(g);
+    if (g.d != null) sub = (g.d < 0.1 ? "<0.1" : g.d.toFixed(1)) + " mi" + (sub ? " \u00b7 " + sub : "");
+    if (sub) box.appendChild(el("span", sub, "ad"));
+  }
+  function placeCards(g, limit) {
+    var evs = el("ul", null, "f-place-evs");
+    var show = limit && g.ev.length > limit + 1 ? g.ev.slice(0, limit) : g.ev;
+    show.forEach(function (e) { var li = el("li"); li.appendChild(card({ title: e.title, occ: [e] }, true)); evs.appendChild(li); });
+    if (show.length < g.ev.length) {
+      var li = el("li");
+      var mb = el("button", "+" + (g.ev.length - show.length) + " more at this place", "f-link");
+      mb.type = "button"; mb.addEventListener("click", function () { setSelected(g.key); });
+      li.appendChild(mb); evs.appendChild(li);
+    }
+    return evs;
+  }
+  function updatePanel(toTop) {
     if (!map) return;
+    var head = clear($("panel-head")), ul = $("panel-list"), keep = ul.scrollTop;
+    clear(ul);
+    var sel = selKey && groupsByKey[selKey];
+    if (sel) {
+      // one place: its name, distance, directions and every date there
+      sel.d = groupDistance(sel);
+      var back = el("button", "\u2190 All places", "f-link f-back");
+      back.type = "button"; back.addEventListener("click", function () { setSelected(null); });
+      head.appendChild(back);
+      head.appendChild(document.createTextNode(" \u00b7 " + sel.ev.length + (sel.ev.length === 1 ? " event" : " events") + " here"));
+      var li = el("li", null, "f-place on");
+      li.setAttribute("data-key", sel.key);
+      var top = el("div", null, "f-place-head");
+      var dot = el("span", null, "f-dot " + placeKind(sel)); dot.setAttribute("aria-hidden", "true");
+      top.appendChild(dot);
+      var txt = el("span", null, "tx"); placeHeadText(sel, txt); top.appendChild(txt);
+      var dh = mapsHref(sel.ev[0], true);
+      if (dh) { var da = el("a", "Directions", "f-btn small"); safeHref(da, dh); top.appendChild(da); }
+      li.appendChild(top);
+      li.appendChild(placeCards(sel, 0));
+      ul.appendChild(li);
+      ul.scrollTop = toTop ? 0 : keep;
+      return;
+    }
     var b = map.getBounds();
-    var inView = Object.keys(groupsByKey).map(function (k) { return groupsByKey[k]; }).filter(function (g) { return b.contains([g.lat, g.lng]) || g.key === selKey; });
+    var inView = Object.keys(groupsByKey).map(function (k) { return groupsByKey[k]; }).filter(function (g) { return b.contains([g.lat, g.lng]); });
     inView.forEach(function (g) { g.d = groupDistance(g); });
     inView.sort(function (x, y) {
       if (x.d != null && y.d != null && x.d !== y.d) return x.d - y.d;
       return x.ev[0].local_date < y.ev[0].local_date ? -1 : x.ev[0].local_date > y.ev[0].local_date ? 1 : 0;
     });
     var dates = 0; inView.forEach(function (g) { dates += g.ev.length; });
-    var head = clear($("panel-head"));
     head.appendChild(el("strong", dates + (dates === 1 ? " event" : " events")));
     head.appendChild(document.createTextNode(" at " + inView.length + (inView.length === 1 ? " place" : " places") + " in view"));
-    var ul = $("panel-list"), keep = ul.scrollTop;
-    clear(ul);
     if (!inView.length) {
       ul.appendChild(el("li", "Nothing in this part of the map. Zoom out or drag around.", "f-panel-empty"));
       return;
     }
     inView.forEach(function (g) {
-      var li = el("li", null, "f-place" + (g.key === selKey ? " on" : ""));
+      var li = el("li", null, "f-place");
       li.setAttribute("data-key", g.key);
       var top = el("button", null, "f-place-head");
       top.type = "button";
       top.setAttribute("aria-label", "Show " + (g.ev[0].venue_name || "this place") + " on the map");
-      var dot = el("span", null, "f-dot " + placeKind(g));
-      dot.setAttribute("aria-hidden", "true");
+      var dot = el("span", null, "f-dot " + placeKind(g)); dot.setAttribute("aria-hidden", "true");
       top.appendChild(dot);
-      var txt = el("span", null, "tx");
-      txt.appendChild(el("span", g.ev[0].venue_name || "Event location", "nm"));
-      var sub = placeSub(g);
-      if (g.d != null) sub = (g.d < 0.1 ? "<0.1" : g.d.toFixed(1)) + " mi" + (sub ? " \u00b7 " + sub : "");
-      if (sub) txt.appendChild(el("span", sub, "ad"));
-      top.appendChild(txt);
-      top.addEventListener("click", function () { setSelected(g.key, { focus: true }); if (isMobile()) setSnap("peek"); });
+      var txt = el("span", null, "tx"); placeHeadText(g, txt); top.appendChild(txt);
+      top.addEventListener("click", function () { setSelected(g.key, { focus: true }); });
       li.addEventListener("mouseenter", function () { hoverPin(g.key, true); });
       li.addEventListener("mouseleave", function () { hoverPin(g.key, false); });
       li.appendChild(top);
-      var evs = el("div", null, "f-place-evs");
-      var show = g.key === selKey || g.ev.length <= 3 ? g.ev : g.ev.slice(0, 3);
-      show.forEach(function (e) { evs.appendChild(miniCard(e)); });
-      if (show.length < g.ev.length) {
-        var mb = el("button", "+" + (g.ev.length - show.length) + " more dates", "f-link");
-        mb.type = "button"; mb.addEventListener("click", function () { setSelected(g.key); });
-        evs.appendChild(mb);
-      }
-      li.appendChild(evs);
+      li.appendChild(placeCards(g, 2));
       ul.appendChild(li);
     });
     ul.scrollTop = keep; // a rebuild after panning must not jump the list
-    if (scrollToSel) scrollPanelTo(selKey);
   }
 
   function renderMap() {
@@ -728,6 +722,7 @@
         nearLayer = L.layerGroup().addTo(map);
         map.on("click", function (ev) {
           if (state.pick) setNear({ lat: ev.latlng.lat, lng: ev.latlng.lng, label: "the dropped pin" }, 1);
+          else if (selKey) setSelected(null);
         });
         map.on("moveend", function () { updatePanel(false); });
         addMapControls(L);
@@ -755,7 +750,6 @@
       });
       if (selKey && !groupsByKey[selKey]) selKey = null;
       var canHover = window.matchMedia("(hover: hover)").matches;
-      var padBottom = isMobile() ? 200 : 20;
       order.forEach(function (k) {
         var g = groupsByKey[k], n = g.ev.length;
         var m = L.marker([g.lat, g.lng], { icon: pinIcon(L, g, k === selKey), evCount: n, keyboard: true, riseOnHover: true });
@@ -763,14 +757,8 @@
           var node = m.getElement();
           if (node) node.setAttribute("aria-label", (g.ev[0].venue_name || "Event location") + ", " + n + (n === 1 ? " event" : " events"));
         });
-        m.bindPopup(function () { return popBody(g); }, { className: "f-popup", maxWidth: 330, minWidth: 250, autoPanPaddingTopLeft: [16, 130], autoPanPaddingBottomRight: [16, padBottom], closeButton: true });
         if (canHover) m.bindTooltip(function () { return tipBody(g); }, { direction: "top", offset: [0, 0], opacity: 1, className: "f-tip" });
-        m.on("popupopen", function () {
-          m.closeTooltip();
-          if (selKey !== k) setSelected(k, { scroll: true });
-          if (isMobile() && $("ma-sheet").getAttribute("data-snap") === "full") setSnap("half");
-        });
-        m.on("popupclose", function () { if (selKey === k) setSelected(null, { noClose: true }); });
+        m.on("click", function () { m.closeTooltip(); setSelected(selKey === k ? null : k); });
         markers[k] = m;
         cluster.addLayer(m);
       });
@@ -1158,10 +1146,13 @@
   }
 
   // Compact card: hanging time, title, where, price. The whole card opens the detail sheet.
-  function card(g) {
+  function card(g, withDate) {
     var e = g.occ[0];
     var a = detailLink(e, null, "f-card t-" + tierOf(e));
-    a.appendChild(el("span", timeText(e), "f-ctime"));
+    var tm = el("span", null, "f-ctime");
+    if (withDate) tm.appendChild(el("span", relDay(e.local_date) || fmtDay(e.local_date, { weekday: "short", day: "numeric" }), "f-cday"));
+    tm.appendChild(document.createTextNode(timeText(e)));
+    a.appendChild(tm);
     var body = el("span", null, "f-cbody");
     body.appendChild(el("span", g.title, "f-ctitle"));
     var where = placeLine(e);
