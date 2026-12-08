@@ -26,6 +26,7 @@
 
   <div class="f-tabs" role="tablist" aria-label="View">
     <button type="button" role="tab" class="f-tab" id="tab-list" aria-controls="feed" aria-selected="true">Feed</button>
+    <button type="button" role="tab" class="f-tab" id="tab-swipe" aria-controls="swipeview" aria-selected="false">Swipe</button>
     <button type="button" role="tab" class="f-tab" id="tab-map" aria-controls="mapapp" aria-selected="false">Map</button>
     <button type="button" role="tab" class="f-tab" id="tab-saved" aria-controls="savedview" aria-selected="false">Saved <span class="f-count" id="saved-count" hidden></span></button>
   </div>
@@ -34,6 +35,18 @@
     <p class="f-summary" id="summary" role="status"></p>
     <div id="results"></div>
   </main>
+
+  <section id="swipeview" class="f-swipe" aria-labelledby="swipe-title" hidden>
+    <h2 class="f-sr" id="swipe-title">Swipe through events</h2>
+    <p class="f-summary" id="swipe-meta" role="status"></p>
+    <div class="f-deck" id="deck"></div>
+    <div class="f-swbtns" id="swbtns">
+      <button type="button" class="f-swbtn sw-skip" id="sw-skip"><span aria-hidden="true">&larr;</span> Skip</button>
+      <button type="button" class="f-swbtn sw-hide" id="sw-hide">Hide</button>
+      <button type="button" class="f-swbtn sw-save" id="sw-save">Save <span aria-hidden="true">&rarr;</span></button>
+    </div>
+    <p class="f-hint f-swhelp">Swipe right to save, left to skip, or tap for details. Arrow keys work too.</p>
+  </section>
 
   <section id="savedview" class="f-saved" tabindex="-1" aria-labelledby="saved-title" hidden>
     <div class="f-saved-head">
@@ -107,6 +120,10 @@
           <button type="button" class="f-chip small" data-base="dark" aria-pressed="false">Dark</button>
         </div>
       </section>
+      <details class="f-mf-sec f-adv" id="hid-details">
+        <summary>Hidden events <span class="f-hint" id="hid-count"></span></summary>
+        <ul class="f-srclist" id="hid-list"></ul>
+      </details>
       <details class="f-mf-sec f-adv" id="src-details">
         <summary>Sources <span class="f-hint" id="src-off"></span></summary>
         <div class="f-sheet-row f-src-tools"><span class="f-hint">Sites the listings come from</span>

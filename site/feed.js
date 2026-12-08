@@ -16,7 +16,7 @@
   var EVENING = 17 * 60; // "tonight" and Friday-of-the-weekend start at 5 pm
 
   var $ = function (id) { return document.getElementById(id); };
-  function viewFromHash() { return location.hash === "#map" ? "map" : location.hash === "#saved" ? "saved" : "list"; }
+  function viewFromHash() { var h = location.hash.slice(1); return h === "map" || h === "saved" || h === "swipe" ? h : "list"; }
   var state = { when: "week", from: "", to: "", free: false, more: false, cats: [], view: viewFromHash(),
     exclude: loadExclude(), near: null, mi: 0, pick: false, base: loadBase(), today: nyToday() };
   loadFilters();
@@ -379,25 +379,32 @@
     syncDetailToUrl();
   });
   function renderView() {
-    var isMap = state.view === "map", isSaved = state.view === "saved";
+    var isMap = state.view === "map", isSaved = state.view === "saved", isSwipe = state.view === "swipe";
+    $("tab-swipe").setAttribute("aria-selected", String(isSwipe));
     $("tab-list").setAttribute("aria-selected", String(state.view === "list"));
     $("tab-map").setAttribute("aria-selected", String(isMap));
     $("tab-saved").setAttribute("aria-selected", String(isSaved));
     var was = !$("mapapp").hidden, wasSaved = !$("savedview").hidden;
     $("mapapp").hidden = !isMap;
-    $("bar").hidden = isSaved; $("feed").hidden = isSaved; $("savedview").hidden = !isSaved;
+    $("bar").hidden = isSaved; $("feed").hidden = isSaved || isSwipe; $("savedview").hidden = !isSaved; $("swipeview").hidden = !isSwipe;
     document.documentElement.classList.toggle("f-noscroll", isMap);
     var pg = document.querySelector(".feed-page"); if (pg) pg.inert = isMap;
     if (isMap && !was) setTimeout(function () { $("ma-back").focus(); }, 0);
     if (!isMap && was) setTimeout(function () { $("tab-map").focus(); }, 0);
     if (isMap) { if (data) renderMap(); else $("map-note").textContent = "Loading events\u2026"; }
     if (isSaved) { renderSaved(); if (!wasSaved) window.scrollTo(0, 0); }
+    if (isSwipe) renderSwipe();
   }
   $("tab-list").addEventListener("click", function () { setView("list"); });
   $("tab-map").addEventListener("click", function () { setView("map"); });
   $("tab-saved").addEventListener("click", function () { setView("saved"); });
+  $("tab-swipe").addEventListener("click", function () { setView("swipe"); });
   $("ma-back").addEventListener("click", function () { setView("list"); });
   document.addEventListener("keydown", function (e) {
+    if (state.view === "swipe" && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !document.querySelector("dialog[open]") &&
+        !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "") && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault(); swipeAction(e.key === "ArrowRight" ? "save" : "skip"); return;
+    }
     if (e.key !== "Escape" || state.view !== "map" || document.querySelector("dialog[open]")) return;
     if (selKey) setSelected(null); else setView("list");
   });
@@ -411,7 +418,7 @@
   }
   // Events after the client-side rules (time of day, distance).
   function visible() {
-    var events = ((data && data.events) || []).filter(timeOk);
+    var events = ((data && data.events) || []).filter(function (e) { return timeOk(e) && !isHidden(e); });
     if (!nearOn()) return events;
     return events.filter(function (e) {
       return e.lat != null && e.lng != null && miles(state.near, { lat: Number(e.lat), lng: Number(e.lng) }) <= state.mi;
@@ -817,6 +824,7 @@
       list.appendChild(li);
       if (focused === s.slug) cb.focus(); // keep keyboard focus when the list is rebuilt after a toggle
     });
+    renderHiddenList();
     var off = sourcesOff();
     $("src-off").textContent = off ? off + " hidden" : "";
     var n = visible().length;
@@ -854,7 +862,7 @@
     $("d-body").scrollTop = 0;
   }
   function closeDetail(fromHistory) {
-    if (!fromHistory && detailPushed && history.state && history.state.d) { history.back(); return; }
+    if (!fromHistory && detailPushed && history.state && history.state.d) { detailPushed = false; history.back(); return; } // a second call before popstate must not go back twice
     if (!fromHistory) { try { history.replaceState(history.state && history.state.f ? { f: 1 } : null, "", baseUrl() + location.hash); } catch (_) {} }
     detailId = null; detailPushed = false;
     closeDlg(dlg);
@@ -983,6 +991,10 @@
     via.appendChild(document.createTextNode("via " + (e.source_name || "the source")));
     if (e.link_external) via.appendChild(el("span", " \u00b7 the link leaves the source\u2019s own site (" + (e.link_host || "another site") + ")", "f-ext"));
     body.appendChild(via);
+    var hb = el("button", isHidden(e) ? "Show this event again" : "Not interested? Hide it", "f-link f-d-hide");
+    hb.type = "button";
+    hb.addEventListener("click", function () { setHidden(e, !isHidden(e)); });
+    body.appendChild(hb);
 
     foot.appendChild(saveButton(e, true));
     var share = el("button", "Share", "f-btn");
@@ -1066,6 +1078,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('[data-save="' + (window.CSS && CSS.escape ? CSS.escape(e.id) : e.id) + '"]'), function (b) { paintSave(b, e); });
     updateSavedBadge();
     if (state.view === "saved") renderSaved();
+    if (state.view === "swipe") renderSwipe();
     if (!quiet) toast(on ? "Saved" : "Removed from saved", { label: "Undo", fn: function () { setSaved(e, !on, true); } });
   }
   function savedEvents() {
@@ -1152,6 +1165,187 @@
     var evs = upcomingSaved().filter(function (e) { return !e.gone; });
     if (evs.length) downloadIcs(evs, "nyc-events-saved");
   });
+
+  // ---------- hidden events (this device only) ----------
+  // nycev.hidden = { v:1, items: { [key]: { title, local_date, at } } }; key = "s:<series_id>" hides a whole series, else the event id
+  var hidden = loadHidden();
+  function loadHidden() {
+    try {
+      var v = JSON.parse(localStorage.getItem("nycev.hidden") || "null");
+      if (v && v.v === 1 && v.items && typeof v.items === "object") {
+        Object.keys(v.items).forEach(function (k) { var d = v.items[k].local_date; if (d && d < addDays(nyToday(), -1)) delete v.items[k]; });
+        return v;
+      }
+    } catch (_) {}
+    return { v: 1, items: {} };
+  }
+  function storeHidden() { try { localStorage.setItem("nycev.hidden", JSON.stringify(hidden)); } catch (_) {} }
+  function hideKey(e) { return e.series_id ? "s:" + e.series_id : e.id; }
+  function isHidden(e) { return !!(hidden.items[e.id] || (e.series_id && hidden.items["s:" + e.series_id])); }
+  function setHidden(e, on, quiet) {
+    var k = hideKey(e);
+    if (on) {
+      // a series is kept until its last date we know of
+      var last = e.local_date;
+      ((data && data.events) || []).forEach(function (x) { if (e.series_id && x.series_id === e.series_id && x.local_date > last) last = x.local_date; });
+      hidden.items[k] = { title: (e.series_id && e.series_title) || e.title, local_date: last, at: Date.now() };
+      if (dlg.open && detailId === e.id) closeDetail(false);
+    } else { delete hidden.items[k]; delete hidden.items[e.id]; }
+    storeHidden();
+    if (data) render();
+    if (!quiet) toast(on ? "Hidden" : "Showing it again", { label: "Undo", fn: function () { setHidden(e, !on, true); } });
+  }
+  function renderHiddenList() {
+    var ul = clear($("hid-list")), keys = Object.keys(hidden.items);
+    $("hid-count").textContent = keys.length ? String(keys.length) : "";
+    $("hid-details").hidden = !keys.length;
+    keys.sort(function (a, b) { return hidden.items[b].at - hidden.items[a].at; }).forEach(function (k) {
+      var it = hidden.items[k], li = el("li"), row = el("div", null, "f-src-row");
+      row.appendChild(span(it.title || "Event", "nm"));
+      var b = el("button", "Un-hide", "f-link");
+      b.type = "button";
+      b.addEventListener("click", function () { delete hidden.items[k]; storeHidden(); renderHiddenList(); schedule(0); });
+      row.appendChild(b);
+      li.appendChild(row); ul.appendChild(li);
+    });
+  }
+
+  // ---------- swipe deck: the When preset is the stack; saved, hidden and skipped-this-visit events are left out ----------
+  // nycev.swipe = { v:1, seen: { [id]: { a: "skip"|"save", t } } }, trimmed to 90 days, for later "more like this"
+  var skipped = {}, swiping = false;
+  var signals = (function () {
+    try { var v = JSON.parse(localStorage.getItem("nycev.swipe") || "null"); if (v && v.v === 1 && v.seen) return v; } catch (_) {}
+    return { v: 1, seen: {} };
+  })();
+  function signal(id, a) {
+    var cut = Date.now() - 90 * 864e5;
+    signals.seen[id] = { a: a, t: Date.now() };
+    Object.keys(signals.seen).forEach(function (k) { if (!(signals.seen[k].t > cut)) delete signals.seen[k]; });
+    try { localStorage.setItem("nycev.swipe", JSON.stringify(signals)); } catch (_) {}
+  }
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  function deckItems() {
+    return groupSeries(visible()).filter(function (g) { return !skipped[g.key] && !g.occ.some(function (o) { return isSaved(o.id); }); });
+  }
+  function stackName() {
+    return state.when === "custom" ? customLabel() : state.when === "weekend" ? "this weekend" : state.when === "week" ? "this week" : state.when;
+  }
+  var NEXT = { today: ["weekend", "Try this weekend"], tonight: ["weekend", "Try this weekend"], weekend: ["week", "Try the whole week"], week: ["d30", "Look 30 days out"] };
+  function renderSwipe() {
+    var deck = clear($("deck")), items = deckItems();
+    var btns = [$("sw-skip"), $("sw-hide"), $("sw-save")];
+    if (!data) { deck.appendChild(el("div", null, "f-skel f-swskel")); $("swipe-meta").textContent = "Loading events\u2026"; btns.forEach(function (b) { b.disabled = true; }); return; }
+    var name = stackName();
+    $("swipe-meta").textContent = items.length ? items.length + (items.length === 1 ? " event left" : " events left") + " \u00b7 " + name.charAt(0).toUpperCase() + name.slice(1) + nearText() : "";
+    btns.forEach(function (b) { b.disabled = !items.length; });
+    if (!items.length) {
+      var acts = [], nx = NEXT[state.when];
+      if (nx) acts.push({ label: nx[1], fn: function () {
+        if (nx[0] === "d30") { state.from = state.today; state.to = addDays(state.today, 29); state.when = "custom"; syncControls(); schedule(0); }
+        else setWhen(nx[0]);
+      } });
+      if (Object.keys(skipped).length) acts.push({ label: "Go over skipped ones", fn: function () { skipped = {}; renderSwipe(); } });
+      acts.push({ label: "See saved", fn: function () { setView("saved"); } });
+      deck.appendChild(stateBox("empty", "You\u2019re through " + name, "That\u2019s everything that matches your filters here.", acts));
+      return;
+    }
+    if (items[1]) deck.appendChild(swipeCard(items[1], false));
+    deck.appendChild(swipeCard(items[0], true));
+  }
+  function swipeCard(g, top) {
+    var e = g.occ[0];
+    var c = el("article", null, "f-swcard t-" + tierOf(e) + (top ? " top" : " next"));
+    if (!top) { c.setAttribute("aria-hidden", "true"); }
+    var src = thumbSrc(e.image_url, 750);
+    var band = el("div", null, "f-swband");
+    band.appendChild(el("span", timeText(e), "tm"));
+    if (src) {
+      var pic = imgNode(src, 0, "f-swimg");
+      // a broken image falls back to the time band
+      pic.querySelector("img").addEventListener("error", function () { if (!band.parentNode) c.insertBefore(band, c.firstChild); });
+      c.appendChild(pic);
+    } else c.appendChild(band);
+    var b = el("div", null, "f-swbody");
+    b.appendChild(el("p", whenText(e), "f-swwhen"));
+    b.appendChild(el("h3", g.title, "f-swtitle"));
+    var where = placeLine(e);
+    if (where) b.appendChild(el("p", where, "f-cwhere"));
+    var row = el("div", null, "f-crow");
+    row.appendChild(priceBadge(e));
+    if (g.occ.length > 1) row.appendChild(el("span", "+" + (g.occ.length - 1) + (g.occ.length === 2 ? " date" : " dates"), "f-more"));
+    b.appendChild(row);
+    if (e.summary) b.appendChild(el("p", e.summary, "f-swsum"));
+    c.appendChild(b);
+    c.appendChild(el("span", "Save", "f-stamp st-save"));
+    c.appendChild(el("span", "Skip", "f-stamp st-skip"));
+    if (top) {
+      c.tabIndex = 0;
+      c.setAttribute("aria-label", g.title + ", " + whenText(e) + ". Press Enter for details.");
+      c.addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openDetail(e, true); } });
+      dragHandlers(c, g);
+    }
+    return c;
+  }
+  function dragHandlers(c, g) {
+    var x0 = 0, y0 = 0, t0 = 0, dx = 0, down = false, moved = false, raf = 0;
+    function paint() {
+      raf = 0;
+      c.style.transform = "translate3d(" + dx + "px," + 0 + "px,0) rotate(" + (dx / 18) + "deg)";
+      c.style.setProperty("--save", String(Math.max(0, Math.min(1, dx / 90))));
+      c.style.setProperty("--skip", String(Math.max(0, Math.min(1, -dx / 90))));
+    }
+    c.addEventListener("pointerdown", function (ev) {
+      if (swiping || ev.button > 0) return;
+      down = true; moved = false; x0 = ev.clientX; y0 = ev.clientY; t0 = Date.now(); dx = 0;
+      c.classList.add("drag");
+    });
+    c.addEventListener("pointermove", function (ev) {
+      if (!down) return;
+      var mx = ev.clientX - x0, my = ev.clientY - y0;
+      if (!moved && Math.abs(mx) > 8 && Math.abs(mx) > Math.abs(my)) { moved = true; try { c.setPointerCapture(ev.pointerId); } catch (_) {} }
+      if (!moved) { if (Math.abs(my) > 10) down = false; return; } // a vertical move scrolls the page instead
+      dx = mx;
+      if (!raf) raf = requestAnimationFrame(paint);
+    });
+    function up(ev) {
+      if (!down) return;
+      down = false;
+      c.classList.remove("drag");
+      if (!moved) {
+        if (ev.type === "pointerup" && Date.now() - t0 < 600) openDetail(g.occ[0], true);
+        return;
+      }
+      var v = Math.abs(dx) / Math.max(1, Date.now() - t0);
+      if (Math.abs(dx) > 100 || (Math.abs(dx) > 40 && v > 0.6)) swipeAction(dx > 0 ? "save" : "skip");
+      else { dx = 0; paint(); }
+    }
+    c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", up);
+  }
+  function swipeAction(kind) {
+    if (swiping) return;
+    var items = deckItems(), g = items[0];
+    if (!g) return;
+    var e = g.occ[0], c = document.querySelector("#deck .f-swcard.top");
+    function done() {
+      swiping = false;
+      if (kind === "save") { signal(e.id, "save"); setSaved(e, true); }
+      else if (kind === "skip") { signal(e.id, "skip"); skipped[g.key] = 1; renderSwipe(); }
+      else setHidden(e, true);
+      var nt = document.querySelector("#deck .f-swcard.top");
+      if (nt && document.activeElement && document.activeElement.closest && document.activeElement.closest("#swipeview")) nt.focus({ preventScroll: true });
+    }
+    if (!c || reduceMotion.matches) { done(); return; }
+    swiping = true;
+    var dir = kind === "save" ? 1 : kind === "skip" ? -1 : 0;
+    c.classList.add("out");
+    c.style.transform = dir ? "translate3d(" + dir * 140 + "vw,0,0) rotate(" + dir * 22 + "deg)" : "scale(.8)";
+    c.style.opacity = dir ? "1" : "0";
+    setTimeout(done, 230);
+  }
+  $("sw-skip").addEventListener("click", function () { swipeAction("skip"); });
+  $("sw-save").addEventListener("click", function () { swipeAction("save"); });
+  $("sw-hide").addEventListener("click", function () { swipeAction("hide"); });
 
   // ---------- calendar export (.ics built in the browser, Google Calendar link) ----------
   var TZ = "America/New_York";
