@@ -1,14 +1,29 @@
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap">
 <link rel="stylesheet" href="feed.css">
 <a class="skip" href="#feed">Skip to events</a>
 <div class="feed-page">
-  <header class="f-head">
-    <span class="f-record" aria-hidden="true"></span>
-    <div><h1>NYC Events</h1>
-    <p class="f-updated" id="updated" aria-live="polite"></p></div>
+  <header class="f-head" id="head">
+    <h1 class="f-brand">nyc events</h1>
+    <div class="f-tabs" role="tablist" aria-label="View">
+      <button type="button" role="tab" class="f-tab" id="tab-list" aria-controls="feed" aria-selected="true"><svg class="f-ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Feed</button>
+      <button type="button" role="tab" class="f-tab" id="tab-swipe" aria-controls="swipeview" aria-selected="false"><svg class="f-ti" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="12" height="16" rx="2"/><path d="M3 7v10M21 7v10"/></svg>Swipe</button>
+      <button type="button" role="tab" class="f-tab" id="tab-map" aria-controls="mapapp" aria-selected="false"><svg class="f-ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>Map</button>
+      <button type="button" role="tab" class="f-tab" id="tab-saved" aria-controls="savedview" aria-selected="false"><svg class="f-ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Saved <span class="f-count" id="saved-count" hidden></span></button>
+    </div>
+    <p class="f-updated" id="updated" aria-live="polite"></p>
   </header>
 
   <div class="f-bar" id="bar" role="region" aria-label="Filters">
-    <div class="f-chips f-scroll" id="range-chips" role="group" aria-label="When"></div>
+    <h2 class="f-rail-h">When</h2>
+    <div class="f-when f-scroll" id="range-chips" role="group" aria-label="When"></div>
+    <div class="f-custom" id="custom-range" hidden>
+      <label>From <input type="date" id="from-input"></label>
+      <label>To <input type="date" id="to-input"></label>
+      <p class="f-hint" id="range-error" role="alert" hidden></p>
+    </div>
+    <h2 class="f-rail-h">Price and place</h2>
     <div class="f-bar-row">
       <button type="button" class="f-chip f-free" id="free-toggle" aria-pressed="false">Free</button>
       <span class="f-nearbox" id="near-box" hidden>
@@ -17,18 +32,7 @@
       </span>
       <button type="button" class="f-chip f-filters" id="filters-open" aria-haspopup="dialog">Filters <span class="f-count" id="filters-count" hidden></span></button>
     </div>
-    <div class="f-custom" id="custom-range" hidden>
-      <label>From <input type="date" id="from-input"></label>
-      <label>To <input type="date" id="to-input"></label>
-      <p class="f-hint" id="range-error" role="alert" hidden></p>
-    </div>
-  </div>
-
-  <div class="f-tabs" role="tablist" aria-label="View">
-    <button type="button" role="tab" class="f-tab" id="tab-list" aria-controls="feed" aria-selected="true">Feed</button>
-    <button type="button" role="tab" class="f-tab" id="tab-swipe" aria-controls="swipeview" aria-selected="false">Swipe</button>
-    <button type="button" role="tab" class="f-tab" id="tab-map" aria-controls="mapapp" aria-selected="false">Map</button>
-    <button type="button" role="tab" class="f-tab" id="tab-saved" aria-controls="savedview" aria-selected="false">Saved <span class="f-count" id="saved-count" hidden></span></button>
+    <div class="f-rail-more" id="rail-more"></div>
   </div>
 
   <main id="feed" class="f-feed" tabindex="-1" aria-busy="true">
@@ -58,9 +62,9 @@
   </section>
 
   <aside class="f-pane-empty" aria-hidden="true">
-    <span class="f-pane-mark"></span>
+    <svg class="f-pane-mark" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
     <p class="f-pane-title">Pick an event</p>
-    <p class="f-hint">Its details open here, with the map, dates and a link to the source.</p>
+    <p class="f-hint">Its details open here: when, where, price and a link to the listing.</p>
   </aside>
 
   <footer class="f-foot">Listings link back to their sources. Check the source for the latest details.</footer>
@@ -109,11 +113,11 @@
       <button type="button" class="f-x" id="sheet-close" aria-label="Close filters">&times;</button>
     </header>
     <div class="f-sheet-body">
-      <section class="f-mf-sec">
+      <section class="f-mf-sec" id="sec-interests">
         <div class="f-sheet-row"><h3>Interests</h3><button type="button" class="f-link" id="clear-interests" hidden>Clear</button></div>
         <div class="f-interests" id="interests"></div>
       </section>
-      <section class="f-mf-sec">
+      <section class="f-mf-sec" id="sec-boroughs">
         <div class="f-sheet-row"><h3>Boroughs</h3></div>
         <button type="button" class="f-toggle" id="boroughs-toggle" aria-pressed="false"><span class="f-switch" aria-hidden="true"></span> All boroughs</button>
         <p class="f-hint f-note" id="boroughs-note">Manhattan, Brooklyn + unknown</p>

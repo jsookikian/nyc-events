@@ -327,6 +327,18 @@
   $("near-chip-x").addEventListener("click", clearNear);
   $("near-chip").addEventListener("click", function () { setView("map"); });
 
+  // wide screens: Interests and Boroughs live in the left rail instead of the Filters sheet
+  (function () {
+    var mq = window.matchMedia("(min-width: 900px)"), rail = $("rail-more"), sbody = document.querySelector("#sheet .f-sheet-body");
+    var secs = [$("sec-interests"), $("sec-boroughs")];
+    function place() {
+      if (mq.matches) secs.forEach(function (x) { rail.appendChild(x); });
+      else for (var i = secs.length - 1; i >= 0; i--) sbody.insertBefore(secs[i], sbody.firstChild);
+    }
+    if (mq.addEventListener) mq.addEventListener("change", place); else if (mq.addListener) mq.addListener(place);
+    place();
+  })();
+
   // keep sticky day headings below the sticky filter bar
   (function () {
     var bar = $("bar");
@@ -1031,6 +1043,8 @@
     hb.addEventListener("click", function () { setHidden(e, !isHidden(e)); });
     body.appendChild(hb);
 
+    var go = el("a", "View on " + (e.link_host || e.source_name || "the source") + " \u2197", "f-go");
+    if (safeHref(go, e.url)) { go.setAttribute("aria-label", "View this event on " + (e.link_host || e.source_name || "the source") + " (opens a new tab)"); foot.appendChild(go); }
     foot.appendChild(saveButton(e, true));
     var share = el("button", "Share", "f-btn");
     share.type = "button";
@@ -1038,9 +1052,6 @@
     foot.appendChild(share);
     var dh = mapsHref(e, true);
     if (dh) { var da = el("a", "Directions", "f-btn"); safeHref(da, dh); foot.appendChild(da); }
-    var go = el("a", "Details \u2197", "f-go");
-    if (safeHref(go, e.url)) { go.setAttribute("aria-label", "Details at " + (e.source_name || "the source") + " (opens a new tab)"); foot.appendChild(go); }
-
     drawDetailMap(e);
   }
   function drawDetailMap(e) {
@@ -1607,7 +1618,9 @@
     tm.appendChild(document.createTextNode(timeText(e)));
     a.appendChild(tm);
     var body = el("span", null, "f-cbody");
-    body.appendChild(el("span", g.title, "f-ctitle"));
+    var tt = el("span", null, "f-ctitle");
+    tt.appendChild(span(g.title, "hl")); // .hl carries the saved highlighter
+    body.appendChild(tt);
     var where = placeLine(e);
     body.appendChild(el("span", where || "Location not listed", "f-cwhere" + (where ? "" : " none")));
     var row = el("span", null, "f-crow");
