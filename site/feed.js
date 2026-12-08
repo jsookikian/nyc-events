@@ -620,7 +620,7 @@
           return a;
         }
         btn("Use my location", "\u25ce", function () { $("near-here").click(); });
-        btn("Show all places", "\u2922", fitAll);
+        btn("Show all places", "\u2922", function () { fitAll(false); });
         btn("Drop a pin to search around", "\u2316", function (a) {
           state.pick = !state.pick;
           a.classList.toggle("on", state.pick);
@@ -633,7 +633,8 @@
     });
     new C().addTo(map);
   }
-  function fitAll() {
+  // core: fit the middle 90% of places, so a few far-off events don't zoom the whole city out
+  function fitAll(core) {
     var L = window.L; if (!L || !map) return;
     var padTL = [40, isMobile() ? 120 : 40], padBR = [40, isMobile() ? 170 : 40];
     if (nearOn() && nearLayer) {
@@ -643,7 +644,15 @@
     }
     var pts = Object.keys(groupsByKey).map(function (k) { return [groupsByKey[k].lat, groupsByKey[k].lng]; });
     if (state.near && (!pts.length || !nearOn())) map.setView([state.near.lat, state.near.lng], 14);
-    else if (pts.length) map.fitBounds(pts, { paddingTopLeft: padTL, paddingBottomRight: padBR, maxZoom: 15 });
+    else if (pts.length) {
+      if (core && pts.length >= 10) {
+        var num = function (a, b) { return a - b; };
+        var la = pts.map(function (p) { return p[0]; }).sort(num), lo = pts.map(function (p) { return p[1]; }).sort(num);
+        var i = Math.floor(pts.length * 0.05), j = Math.ceil(pts.length * 0.95) - 1;
+        pts = [[la[i], lo[i]], [la[j], lo[j]]];
+      }
+      map.fitBounds(pts, { paddingTopLeft: padTL, paddingBottomRight: padBR, maxZoom: 15 });
+    }
     else map.setView([40.73, -73.95], 11);
   }
 
@@ -855,7 +864,7 @@
       }
       // refit only when the set of places or the search area changed, so panning and zooming stick
       var sig = order.join("|") + "@" + (state.near ? state.near.lat + "," + state.near.lng + "," + state.mi : "");
-      if (sig !== lastSig) { lastSig = sig; fitAll(); }
+      if (sig !== lastSig) { lastSig = sig; fitAll(true); }
       updatePanel(false);
     }).catch(function (err) {
       if (window.console) console.error(err);
