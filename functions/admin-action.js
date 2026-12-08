@@ -8,7 +8,7 @@
 } */
 
 import { route, json, readBody } from "../system/serverless";
-import { enqueue } from "./lib/queue.js";
+import { enqueue, isOneShot } from "./lib/queue.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -28,7 +28,7 @@ export default route({
           const s = await ctx.db.query(`SELECT id, extractor FROM nycev_sources WHERE slug = $1`, [String(body.slug || "")]);
           if (!s.length) return json({ ok: false, error: "unknown source" }, { status: 404 });
           // JSON-LD sources run a one-shot ingest; LLM-text sources run a plan that queues chunk jobs.
-          const kind = s[0].extractor === "jsonld" ? "ingest" : "extract-plan";
+          const kind = isOneShot(s[0].extractor) ? "ingest" : "extract-plan";
           return json({ ok: true, kind, queued: await enqueue(ctx, kind, s[0].id, new Date()) });
         }
         return json({ ok: false, error: "kind must be ingest, classify or geocode" }, { status: 400 });

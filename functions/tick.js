@@ -12,7 +12,7 @@ import { runIngest } from "./lib/ingest-run.js";
 import { runClassify } from "./lib/classify-run.js";
 import { runExtractPlan, runExtractChunkJob } from "./lib/extract-run.js";
 import { runGeocodeBackfill } from "./lib/geocode-backfill.js";
-import { enqueue, reap, dispatch, claim, succeed, fail } from "./lib/queue.js";
+import { enqueue, reap, dispatch, claim, succeed, fail, isOneShot } from "./lib/queue.js";
 
 const nyToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 
@@ -25,7 +25,7 @@ async function runJob(ctx, job) {
     if (!src.length) throw new Error("source no longer exists");
     // A queued 'ingest' for an LLM-text source (older jobs, manual queueing) must never run the JSON-LD path,
     // which would find no events and wrongly flag the source stale. Run its extract plan instead.
-    if (src[0].extractor !== "jsonld") {
+    if (!isOneShot(src[0].extractor)) {
       const planRes = await runExtractPlan(ctx, job);
       return { ok: planRes.ok !== false, summary: JSON.stringify(planRes).slice(0, 600), res: planRes };
     }

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 // Handlers return plain objects; the route files / tick decide how to wrap them.
 const json = (body) => body;
 import { extractJsonLdEvents, eventsPayload } from "./jsonld.js";
+import { fetchTribeEvents, mapTribeEvent } from "./tribe.js";
 import {
   parseStart, priceFromOffers, addressOf, categoriesFor, statusFor, describe, linkHost, seriesKey, isExternalLink, imageFromJsonLd, cleanImageUrl,
 } from "./normalize.js";
@@ -54,19 +55,29 @@ export async function runIngest(ctx, { slug, dry = false, force = false }) {
       return json({ ok: false, error: msg, ...extra }, { status: 200 });
     };
 
-    // 1. fetch
-    let html;
+    // 1. fetch + 2. extract. 'tribe-api' sources page through The Events Calendar REST API and map each event to the
+    // JSON-LD shape; 'jsonld' sources read the Event blocks from one HTML page. Everything after this is shared.
+    let raw;
     try {
-      const res = await fetch(src.url, { headers: { "User-Agent": UA } });
-      if (!res.ok) return fail(`fetch ${res.status}`);
-      html = await res.text();
+      if (src.extractor === "tribe-api") {
+        const day = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: src.default_tz || "America/New_York" }).format(new Date(ms));
+        const fetchJson = async (u) => {
+          const res = await fetch(u, { headers: { "User-Agent": UA, Accept: "application/json" } });
+          if (!res.ok) throw new Error(`fetch ${res.status}`);
+          return res.json();
+        };
+        const list = await fetchTribeEvents(fetchJson, src.url, day(Date.now()), day(Date.now() + HORIZON_DAYS * 86400000));
+        raw = list.map((e) => mapTribeEvent(e, cfg && cfg.default_location)).filter(Boolean);
+      } else {
+        const res = await fetch(src.url, { headers: { "User-Agent": UA } });
+        if (!res.ok) return fail(`fetch ${res.status}`);
+        raw = extractJsonLdEvents(await res.text());
+      }
     } catch (e) {
       return fail(`fetch failed: ${String(e && e.message ? e.message : e)}`);
     }
     timings.fetch_ms = Date.now() - t0;
 
-    // 2. extract (rung 2: JSON-LD)
-    const raw = extractJsonLdEvents(html);
     const hash = createHash("sha256").update(EXTRACTOR_VERSION + eventsPayload(raw)).digest("hex");
 
     // 3. validate against the last good run: zero rows, or a >50% drop, is suspicious and never replaces data
@@ -109,7 +120,7 @@ export async function runIngest(ctx, { slug, dry = false, force = false }) {
       const row = [
         src.id, key, start.startsAt.toISOString(), start.localDate, start.localTime, start.allDay,
         String(e.name).slice(0, 300), summary, venue, addr, geo.borough, geo.confidence,
-        price.tier, price.min, price.max, url, host, external, status, "jsonld", hash, runStart,
+        price.tier, price.min, price.max, url, host, external, status, src.extractor === "tribe-api" ? "tribe-api" : "jsonld", hash, runStart,
         seriesKey(e.name),
         cleanImageUrl(imageFromJsonLd(e.image), imageHosts),
         null, lowGeo ? null : geo.lat, lowGeo ? null : geo.lng, // ends_at, lat, lng

@@ -12,6 +12,21 @@ export default [
     allowed_image_hosts: ["squarespace-cdn.com"],
   },
   {
+    slug: "prospect-park",
+    name: "Prospect Park Alliance",
+    source_type: "park",
+    ingestion_method: "api",
+    url: "https://www.prospectpark.org/wp-json/tribe/events/v1/events",
+    extractor: "tribe-api",
+    enabled: true,
+    default_categories: "community",
+    // The API leaves venue empty; every event is in or at the edge of the park.
+    default_location: { name: "Prospect Park", address: "Prospect Park, Brooklyn, NY 11215" },
+    allowed_link_hosts: ["prospectpark.org"],
+    allowed_image_hosts: ["prospectpark.org"],
+    note: "WordPress + The Events Calendar; its REST API is paged (50/page, ~130 events in 90 days). cost is free text ('Free', 'Free, Registration Required', 'Free with Rink Admission', '$85', 'Prices Vary'). robots.txt allows all. See docs/source-notes.md (Sources v2).",
+  },
+  {
     slug: "the-skint",
     name: "The Skint",
     source_type: "newsletter",
