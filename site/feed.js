@@ -380,6 +380,8 @@
   });
   function renderView() {
     var isMap = state.view === "map", isSaved = state.view === "saved", isSwipe = state.view === "swipe";
+    document.documentElement.setAttribute("data-view", state.view);
+    if (isMap && dlg && dlg.open && !isModal(dlg)) closeDetail(false);
     $("tab-swipe").setAttribute("aria-selected", String(isSwipe));
     $("tab-list").setAttribute("aria-selected", String(state.view === "list"));
     $("tab-map").setAttribute("aria-selected", String(isMap));
@@ -518,6 +520,7 @@
   function detailLink(e, text, cls) {
     var a = el("a", text, cls);
     a.href = "?e=" + encodeURIComponent(e.id);
+    a.setAttribute("data-id", e.id);
     a.addEventListener("click", function (ev) {
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button > 0) return; // let new-tab clicks through
       ev.preventDefault();
@@ -855,19 +858,51 @@
   function openDetail(e, push, dates) {
     detailId = e.id;
     if (push) {
-      try { history.pushState({ d: e.id, f: history.state && history.state.f }, "", "?e=" + encodeURIComponent(e.id) + location.hash); detailPushed = true; } catch (_) {}
+      var url = "?e=" + encodeURIComponent(e.id) + location.hash;
+      try {
+        // the side pane swaps events in place, so Back still closes it in one step
+        if (dlg.open && detailPushed && history.state && history.state.d) history.replaceState({ d: e.id, f: history.state.f }, "", url);
+        else { history.pushState({ d: e.id, f: history.state && history.state.f }, "", url); detailPushed = true; }
+      } catch (_) {}
     }
     renderDetail(e, dates || seriesDates(e));
-    openDlg(dlg);
+    if (paned()) { if (!dlg.open) dlg.show(); }
+    else openDlg(dlg);
     $("d-body").scrollTop = 0;
+    markCurrent();
   }
   function closeDetail(fromHistory) {
     if (!fromHistory && detailPushed && history.state && history.state.d) { detailPushed = false; history.back(); return; } // a second call before popstate must not go back twice
     if (!fromHistory) { try { history.replaceState(history.state && history.state.f ? { f: 1 } : null, "", baseUrl() + location.hash); } catch (_) {} }
+    var back = dlg.open && !isModal(dlg) && detailId && document.querySelector('.feed-page [data-id="' + detailId + '"]');
     detailId = null; detailPushed = false;
     closeDlg(dlg);
+    markCurrent();
+    if (back && document.activeElement && (document.activeElement === document.body || dlg.contains(document.activeElement))) back.focus({ preventScroll: true });
   }
   $("d-close").addEventListener("click", function () { closeDetail(false); });
+  // wide screens: the detail is a side pane next to the list instead of a modal sheet
+  var wide = window.matchMedia("(min-width: 1100px)");
+  function isModal(d) { try { return d.matches(":modal"); } catch (_) { return true; } }
+  function paned() { return wide.matches && state.view !== "map"; }
+  function markCurrent() {
+    var on = dlg.open && !isModal(dlg) ? detailId : null;
+    Array.prototype.forEach.call(document.querySelectorAll(".feed-page [data-id]"), function (a) {
+      if (a.getAttribute("data-id") === on) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current");
+    });
+  }
+  function onWide() {
+    if (!dlg.open) return;
+    var want = paned();
+    if (want === !isModal(dlg)) return;
+    dlg.close();
+    if (want) dlg.show(); else dlg.showModal();
+    markCurrent();
+  }
+  if (wide.addEventListener) wide.addEventListener("change", onWide); else if (wide.addListener) wide.addListener(onWide);
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && dlg.open && !isModal(dlg) && !document.querySelector("dialog[open]:modal")) { ev.preventDefault(); closeDetail(false); }
+  });
   dlg.addEventListener("cancel", function (ev) { ev.preventDefault(); closeDetail(false); });
   dlg.addEventListener("click", function (ev) { if (ev.target === dlg) closeDetail(false); });
   function urlEventId() { var m = /[?&]e=([^&#]+)/.exec(location.search); return m ? decodeURIComponent(m[1]) : null; }
@@ -1529,6 +1564,7 @@
       list.appendChild(li);
     });
     if (data.truncated) box.appendChild(el("p", "More events match than can be shown. Narrow the dates or add filters.", "f-hint"));
+    markCurrent();
     if (urlEventId() && !dlg.open) syncDetailToUrl();
   }
   function renderUpdated() {
