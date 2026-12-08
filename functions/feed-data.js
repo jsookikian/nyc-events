@@ -62,7 +62,9 @@ function buildFilter(opts, withCats) {
     if (opts.boroughs.includes("unknown")) parts.push("e.borough IS NULL");
     where.push("(" + parts.join(" OR ") + ")");
   }
-  if (opts.free) where.push("e.price_tier IN (" + FREE_TIERS.map(p).join(", ") + ")");
+  if (opts.price === "free") where.push("e.price_tier IN (" + FREE_TIERS.map(p).join(", ") + ")");
+  // "Under $N": free events plus paid listings whose lowest stated price is at or below N; no price, no match
+  else if (opts.price) where.push("(e.price_tier IN (" + FREE_TIERS.map(p).join(", ") + ") OR (e.price_tier = 'paid' AND e.price_min <= " + p(Number(opts.price)) + "))");
   // Sources the viewer has switched off (by slug); new sources stay on by default.
   if (opts.exclude && opts.exclude.length) {
     where.push("e.source_id NOT IN (SELECT id FROM nycev_sources WHERE slug IN (" + opts.exclude.map(p).join(", ") + "))");
@@ -128,9 +130,11 @@ export default route({
         if (!boroughs.length) boroughs = null;
       }
       const cats = (sp.get("cats") || "").split(",").map((s) => s.trim()).filter((s) => /^[a-z0-9/-]{1,80}$/.test(s)).slice(0, 20);
-      const free = sp.get("free") === "1";
+      // price=free | price=<whole dollars>; free=1 is the older spelling of price=free
+      const pr = sp.get("price") || (sp.get("free") === "1" ? "free" : "");
+      const price = pr === "free" || /^[1-9]\d{0,3}$/.test(pr) ? pr : "";
       const exclude = (sp.get("exclude") || "").split(",").map((x) => x.trim()).filter((x) => /^[a-z0-9_-]{1,60}$/.test(x)).slice(0, 60);
-      const opts = { from, to, boroughs, cats, free, exclude };
+      const opts = { from, to, boroughs, cats, price, exclude };
 
       // 1) occurrences
       const f = buildFilter(opts, true);

@@ -16,8 +16,11 @@
   var EVENING = 17 * 60; // "tonight" and Friday-of-the-weekend start at 5 pm
 
   var $ = function (id) { return document.getElementById(id); };
+  var PRICES = ["free", "20", "50"];
+  var YMD = /^\d{4}-\d{2}-\d{2}$/; // defined before loadFilters() runs below, which needs it
+  function priceLabel(v) { return v === "free" ? "Free" : v ? "Under $" + v : ""; }
   function viewFromHash() { var h = location.hash.slice(1); return h === "map" || h === "saved" || h === "swipe" ? h : "list"; }
-  var state = { when: "week", from: "", to: "", free: false, more: false, cats: [], view: viewFromHash(),
+  var state = { when: "week", from: "", to: "", price: "", more: false, cats: [], view: viewFromHash(),
     exclude: loadExclude(), near: null, mi: 0, pick: false, base: loadBase(), today: nyToday() };
   loadFilters();
   var data = null;        // last successful response
@@ -33,7 +36,6 @@
   }
   function loadBase() { try { var b = localStorage.getItem("nycev.base"); return b === "light" || b === "dark" ? b : "streets"; } catch (_) { return "streets"; } }
   function saveExclude() { try { localStorage.setItem("nycev.exclude", JSON.stringify(state.exclude)); } catch (_) {} }
-  var YMD = /^\d{4}-\d{2}-\d{2}$/;
   function loadFilters() {
     try {
       var f = JSON.parse(localStorage.getItem("nycev.filters") || "null");
@@ -44,7 +46,8 @@
         if (YMD.test(f.from) && YMD.test(f.to) && f.to >= state.today) { state.from = f.from < state.today ? state.today : f.from; state.to = f.to; }
         else state.when = "week";
       }
-      state.free = f.free === true;
+      // price: "" (any), "free" or a dollar cap; older saves stored a Free on/off
+      state.price = PRICES.indexOf(f.price) !== -1 ? f.price : f.free === true ? "free" : "";
       state.more = f.more === true;
       if (Array.isArray(f.cats)) state.cats = f.cats.filter(function (c) { return typeof c === "string" && /^[a-z0-9/-]{1,80}$/.test(c); }).slice(0, 20);
       var n = f.near;
@@ -57,7 +60,7 @@
   function saveFilters() {
     // the device's own location is never stored; a searched address or dropped pin is (the user chose it)
     var near = state.near && state.near.label !== "your location" ? state.near : null;
-    var f = { v: 1, when: state.when, from: state.from, to: state.to, free: state.free, more: state.more, cats: state.cats, near: near, mi: near ? state.mi : 0 };
+    var f = { v: 1, when: state.when, from: state.from, to: state.to, price: state.price, more: state.more, cats: state.cats, near: near, mi: near ? state.mi : 0 };
     try { localStorage.setItem("nycev.filters", JSON.stringify(f)); } catch (_) {}
   }
 
@@ -290,7 +293,7 @@
   }
   // Every active filter, wherever it is set.
   function filterCount() {
-    return (state.when !== "week" ? 1 : 0) + (state.free ? 1 : 0) + (state.cats.length ? 1 : 0) + (state.more ? 1 : 0) +
+    return (state.when !== "week" ? 1 : 0) + (state.price ? 1 : 0) + (state.cats.length ? 1 : 0) + (state.more ? 1 : 0) +
       (sourcesOff() ? 1 : 0) + (nearOn() ? 1 : 0);
   }
   function syncControls() {
@@ -303,7 +306,14 @@
     $("to-wrap").hidden = !rangeMode;
     $("from-label").textContent = rangeMode ? "From" : "Date";
     $("range-toggle").setAttribute("aria-pressed", String(rangeMode));
-    ["free-toggle", "ma-free"].forEach(function (id) { $(id).setAttribute("aria-pressed", state.free ? "true" : "false"); });
+    // the Free chip doubles as the price status: it names whatever price limit is on, and a tap clears it
+    ["free-toggle", "ma-free"].forEach(function (id) {
+      $(id).setAttribute("aria-pressed", state.price ? "true" : "false");
+      $(id).textContent = priceLabel(state.price) || "Free";
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("#prices [data-price]"), function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-price") === state.price ? "true" : "false");
+    });
     $("boroughs-toggle").setAttribute("aria-pressed", state.more ? "true" : "false");
     $("boroughs-note").textContent = state.more ? "All five boroughs, plus events with no borough listed" : "Manhattan, Brooklyn, plus events with no borough listed";
     // the location filter set on the map is always visible (and removable) on the list too
@@ -333,7 +343,12 @@
     if (validRange()) schedule(0);
   });
   $("to-input").addEventListener("change", function (e) { state.to = e.target.value; renderWhenChips(); if (validRange()) schedule(0); });
-  function toggleFree() { state.free = !state.free; syncControls(); schedule(0); }
+  function setPrice(v) { state.price = v; syncControls(); schedule(0); }
+  function toggleFree() { setPrice(state.price ? "" : "free"); }
+  $("prices").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-price]");
+    if (b) setPrice(b.getAttribute("data-price"));
+  });
   $("free-toggle").addEventListener("click", toggleFree);
   $("ma-free").addEventListener("click", toggleFree);
   $("boroughs-toggle").addEventListener("click", function () { state.more = !state.more; syncControls(); schedule(0); });
@@ -342,12 +357,12 @@
   $("near-chip-x").addEventListener("click", clearNear);
   $("near-chip").addEventListener("click", function () { setView("map"); });
 
-  // wide screens: Interests and Boroughs live in the left rail instead of the Filters sheet
+  // wide screens: Price, Interests and Boroughs live in the left rail instead of the Filters sheet
   (function () {
     var mq = window.matchMedia("(min-width: 900px)"), rail = $("rail-more"), sbody = document.querySelector("#sheet .f-sheet-body");
-    var secs = [$("sec-interests"), $("sec-boroughs")];
+    var secs = [$("sec-price"), $("sec-interests"), $("sec-boroughs")];
     function place() {
-      if (mq.matches) secs.forEach(function (x) { rail.appendChild(x); });
+      if (mq.matches) secs.forEach(function (x, i) { (i ? rail : $("rail-price")).appendChild(x); });
       else for (var i = secs.length - 1; i >= 0; i--) sbody.insertBefore(secs[i], sbody.firstChild);
     }
     if (mq.addEventListener) mq.addEventListener("change", place); else if (mq.addListener) mq.addListener(place);
@@ -870,7 +885,7 @@
   $("src-all").addEventListener("click", function () { setExclude([]); });
   $("src-none").addEventListener("click", function () { setExclude(((data && data.sources) || []).map(function (s) { return s.slug; })); });
   $("sheet-reset").addEventListener("click", function () {
-    state.cats = []; state.more = false; state.free = false; state.when = "week"; state.near = null; state.mi = 0;
+    state.cats = []; state.more = false; state.price = ""; state.when = "week"; state.near = null; state.mi = 0;
     state.exclude = []; saveExclude();
     syncControls(); renderInterests(); renderSources(); schedule(0);
   });
@@ -1478,7 +1493,7 @@
     var q = ["from=" + encodeURIComponent(r.from), "to=" + encodeURIComponent(r.to),
       "boroughs=" + encodeURIComponent((state.more ? ALL_BOROUGHS : MAIN_BOROUGHS).join(","))];
     if (state.cats.length) q.push("cats=" + encodeURIComponent(state.cats.join(",")));
-    if (state.free) q.push("free=1");
+    if (state.price) q.push("price=" + encodeURIComponent(state.price));
     if (state.exclude.length) q.push("exclude=" + encodeURIComponent(state.exclude.join(",")));
     return q.join("&");
   }
@@ -1539,7 +1554,7 @@
     var actions = [];
     if (state.near) actions.push({ label: "Clear location", fn: clearNear });
     if (state.cats.length) actions.push({ label: "Clear interests", fn: function () { state.cats = []; renderInterests(); syncControls(); schedule(0); } });
-    if (state.free) actions.push({ label: "Show paid too", fn: toggleFree });
+    if (state.price) actions.push({ label: "Any price", fn: function () { setPrice(""); } });
     if (sourcesOff()) actions.push({ label: "Show all sources", fn: function () { setExclude([]); syncControls(); } });
     if (!state.more) actions.push({ label: "All boroughs", fn: function () { state.more = true; syncControls(); schedule(0); } });
     if (state.when !== "week" && state.when !== "custom") actions.push({ label: "Show the whole week", fn: function () { setWhen("week"); } });

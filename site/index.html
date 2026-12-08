@@ -24,7 +24,8 @@
       <button type="button" class="f-toggle f-rangetoggle" id="range-toggle" aria-pressed="false"><span class="f-switch" aria-hidden="true"></span> Date range</button>
       <p class="f-hint" id="range-error" role="alert" hidden></p>
     </div>
-    <h2 class="f-rail-h">Price and place</h2>
+    <div id="rail-price"></div>
+    <h2 class="f-rail-h">More</h2>
     <div class="f-bar-row">
       <button type="button" class="f-chip f-free" id="free-toggle" aria-pressed="false">Free</button>
       <span class="f-nearbox" id="near-box" hidden>
@@ -114,6 +115,16 @@
       <button type="button" class="f-x" id="sheet-close" aria-label="Close filters">&times;</button>
     </header>
     <div class="f-sheet-body">
+      <section class="f-mf-sec" id="sec-price">
+        <div class="f-sheet-row"><h3>Price</h3></div>
+        <div class="f-chips" id="prices" role="group" aria-label="Price">
+          <button type="button" class="f-chip small" data-price="" aria-pressed="true">Any</button>
+          <button type="button" class="f-chip small" data-price="free" aria-pressed="false">Free</button>
+          <button type="button" class="f-chip small" data-price="20" aria-pressed="false">Under $20</button>
+          <button type="button" class="f-chip small" data-price="50" aria-pressed="false">Under $50</button>
+        </div>
+        <p class="f-hint f-note">Under a price includes free events. Listings with no price are left out.</p>
+      </section>
       <section class="f-mf-sec" id="sec-interests">
         <div class="f-sheet-row"><h3>Interests</h3><button type="button" class="f-link" id="clear-interests" hidden>Clear</button></div>
         <div class="f-interests" id="interests"></div>

@@ -358,6 +358,10 @@ button.f-place-head:hover { background: var(--bg); }
   .f-custom { display: grid; }
   .f-rail-more { display: block; margin-top: 18px; }
   .f-rail-more .f-mf-sec { margin-bottom: 22px; }
+  #rail-price .f-mf-sec { margin: 14px 0 0; }
+  #rail-price .f-note { margin-top: 6px; }
+  /* the rail shows every price choice, so the bar's Free shortcut is phone-only */
+  #free-toggle { display: none; }
   .f-rail-more .f-sheet-row { margin-bottom: 8px; }
   .f-rail-more .f-toggle { width: 100%; }
   .f-feed, .f-swipe, .f-saved, .f-foot { padding-left: 40px; padding-right: 40px; }
