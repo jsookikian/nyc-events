@@ -172,8 +172,9 @@ li.gone .f-card { opacity: .7; }
 .f-detail { width: min(520px, 100vw); }
 .f-d-kicker { font: 600 14px var(--font); color: var(--muted); }
 .f-detail .f-sheet-body { display: grid; gap: 20px; align-content: start; padding-bottom: 28px; }
-.f-d-img { margin: -8px -20px 0; aspect-ratio: 16 / 9; overflow: hidden; background: var(--soft); }
-.f-d-img img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* the picture carries the 16:9 size itself; a clipped aspect-ratio box gets a too-short grid row and spills over the title */
+.f-d-img { margin: 0 0 10px; }
+.f-d-img img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--radius); background: var(--soft); }
 .f-d-title { margin: 0; font: 900 clamp(28px, 7vw, 36px)/1.05 var(--font); font-stretch: 112%; letter-spacing: -.02em; overflow-wrap: anywhere; text-wrap: balance; }
 .f-d-top { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; margin-top: -8px; }
 .f-d-when { margin: 0; font: 600 16px var(--font); }
@@ -398,7 +399,6 @@ button.f-place-head:hover { background: var(--bg); }
   .f-detail[open]:not(:modal) { position: fixed; z-index: 9; inset: var(--headh) 0 0 auto; margin: 0; width: var(--pane-w); height: auto; max-height: none; border: 0; border-left: 1px solid var(--line); box-shadow: none; animation: f-pane-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
   .f-detail:not(:modal) .f-sheet-head { padding-top: 20px; }
   .f-detail:not(:modal) .f-sheet-body, .f-detail:not(:modal) .f-sheet-head, .f-detail:not(:modal) .f-sheet-foot { padding-left: 28px; padding-right: 28px; }
-  .f-detail:not(:modal) .f-d-img { margin: -8px -28px 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .f-skel { animation: none; } .f-sheet[open], .f-detail[open] { animation: none !important; } .feed-page { transition: none !important; } .f-swcard, .f-ma-sheet, .f-pill, .f-switch::after { transition: none; }
