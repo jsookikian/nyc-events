@@ -177,12 +177,16 @@ export default route({
       // 2) category slugs for the returned events
       const byEvent = {};
       if (events.length) {
+        // At most 250 parameters per statement, so look the ids up in batches.
         const ids = events.map((e) => e.id);
-        const cp = await ctx.db.query(
-          `SELECT event_id, category_slug FROM nycev_event_categories WHERE event_id IN (${ids.map((_, i) => "$" + (i + 1)).join(", ")})`,
-          ids
-        );
-        for (const r of cp) (byEvent[r.event_id] = byEvent[r.event_id] || []).push(r.category_slug);
+        for (let i = 0; i < ids.length; i += 200) {
+          const part = ids.slice(i, i + 200);
+          const cp = await ctx.db.query(
+            `SELECT event_id, category_slug FROM nycev_event_categories WHERE event_id IN (${part.map((_, k) => "$" + (k + 1)).join(", ")})`,
+            part
+          );
+          for (const r of cp) (byEvent[r.event_id] = byEvent[r.event_id] || []).push(r.category_slug);
+        }
       }
       for (const e of events) e.cats = byEvent[e.id] || [];
       for (const e of events) e.image_url = e.image_url || null;

@@ -2,12 +2,14 @@
 // Used by both the JSON-LD ingest and the LLM text-extraction job so they behave identically.
 // Human-reviewed rows are never overwritten by a re-scrape.
 
-const CHUNK = 10;
 export const COLS = [
   "source_id", "source_event_key", "starts_at", "local_date", "local_time", "all_day", "title", "summary",
   "venue_name", "address", "borough", "borough_confidence", "price_tier", "price_min", "price_max",
   "url", "link_host", "link_external", "status", "extraction_method", "content_hash", "fetched_at", "series_key", "image_url", "ends_at", "lat", "lng",
 ];
+// The database allows at most 250 parameters per statement: 9 rows x 27 columns = 243 (10 rows was 270 and failed).
+const MAX_PARAMS = 250;
+const CHUNK = Math.floor(MAX_PARAMS / COLS.length);
 
 export async function writeEvents(ctx, src, rows, cats, runStart) {
     // 5. upsert. Human-reviewed rows are never overwritten by a re-scrape.
@@ -32,11 +34,12 @@ export async function writeEvents(ctx, src, rows, cats, runStart) {
       written += chunk.length;
     }
     // Reviewed rows are not overwritten above, but they still count as seen this run.
-    if (rows.length) {
+    for (let i = 0; i < rows.length; i += 200) {
+      const keys = rows.slice(i, i + 200).map((r) => r[1]);
       await ctx.db.query(
         `UPDATE nycev_events SET fetched_at = $2, missing_since = NULL WHERE source_id = $1 AND reviewed = true
-           AND source_event_key IN (${rows.map((_, i) => `$${i + 3}`).join(",")})`,
-        [src.id, runStart, ...rows.map((r) => r[1])],
+           AND source_event_key IN (${keys.map((_, k) => `$${k + 3}`).join(",")})`,
+        [src.id, runStart, ...keys],
       );
     }
 
