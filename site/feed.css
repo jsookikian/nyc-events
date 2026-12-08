@@ -389,18 +389,17 @@ button.f-place-head:hover { background: var(--bg); }
   .f-ma-mapcol { position: relative; inset: auto; grid-column: 2; }
   .f-ma-map .leaflet-top.leaflet-right { top: 12px; }
 }
-/* wide screens: the event detail is a pane on the right instead of a sheet; the list makes room only while one is open */
+/* wide screens: the list is full width; a click slides the detail in from the right and the list narrows beside it */
+@keyframes f-pane-in { from { transform: translateX(100%); } to { transform: none; } }
 @media (min-width: 1100px) {
+  html:not([data-view="map"]) .feed-page { transition: padding-right 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
   html:not([data-view="map"]):has(.f-detail[open]:not(:modal)) .feed-page { padding-right: var(--pane-w); }
   html:not([data-view="map"]):has(.f-detail[open]:not(:modal)) .f-head { margin-right: calc(-1 * var(--pane-w)); }
-  /* with no event open, rows keep a readable length instead of stretching across the screen */
-  .f-feed, .f-saved, .f-foot { max-width: 880px; }
-  html:not([data-view="map"]):has(.f-detail[open]:not(:modal)) .f-toast { left: calc(var(--railw) + (100vw - var(--railw) - var(--pane-w)) / 2); }
-  .f-detail[open]:not(:modal) { position: fixed; z-index: 9; inset: var(--headh) 0 0 auto; margin: 0; width: var(--pane-w); height: auto; max-height: none; border: 0; border-left: 1px solid var(--line); box-shadow: none; animation: none; }
+  .f-detail[open]:not(:modal) { position: fixed; z-index: 9; inset: var(--headh) 0 0 auto; margin: 0; width: var(--pane-w); height: auto; max-height: none; border: 0; border-left: 1px solid var(--line); box-shadow: none; animation: f-pane-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
   .f-detail:not(:modal) .f-sheet-head { padding-top: 20px; }
   .f-detail:not(:modal) .f-sheet-body, .f-detail:not(:modal) .f-sheet-head, .f-detail:not(:modal) .f-sheet-foot { padding-left: 28px; padding-right: 28px; }
   .f-detail:not(:modal) .f-d-img { margin: -8px -28px 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .f-skel { animation: none; } .f-sheet[open] { animation: none; } .f-swcard, .f-ma-sheet, .f-pill, .f-switch::after { transition: none; }
+  .f-skel { animation: none; } .f-sheet[open], .f-detail[open] { animation: none !important; } .feed-page { transition: none !important; } .f-swcard, .f-ma-sheet, .f-pill, .f-switch::after { transition: none; }
 }
