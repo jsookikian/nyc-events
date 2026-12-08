@@ -1,7 +1,7 @@
 /* {
   "function-description": {
     "title": "Admin actions",
-    "description": "POST JSON. {action:'enqueue', kind:'ingest'|'classify'|'geocode', slug?} queues a job for the next tick; {action:'retry'} makes all queued/failed jobs due now; {action:'review', id, decision:'approve'|'reject'} sets an event's status and locks it against re-scrape overwrites.",
+    "description": "POST JSON. {action:'enqueue', kind:'ingest'|'classify'|'geocode', slug?} queues a job for the next tick; {action:'retry'} makes all queued/failed jobs due now; {action:'review', id, decision:'approve'|'reject'} sets an event's status and locks it against re-scrape overwrites; {action:'reclassify'} hands every upcoming unreviewed event back to the LLM classifier.",
     "public": true,
     "exported": false
   }
@@ -32,6 +32,17 @@ export default route({
           return json({ ok: true, kind, queued: await enqueue(ctx, kind, s[0].id, new Date()) });
         }
         return json({ ok: false, error: "kind must be ingest, classify or geocode" }, { status: 400 });
+      }
+      if (body.action === "reclassify") {
+        // After categories change: hand every upcoming, unreviewed event back to the LLM classifier, which replaces
+        // its categories with ones from the current list. Past events and human-reviewed rows keep theirs.
+        const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+        const rows = await ctx.db.query(
+          `UPDATE nycev_events SET class_version = NULL
+            WHERE reviewed = false AND status != 'rejected' AND local_date >= $1 AND class_version IS NOT NULL RETURNING id`,
+          [today],
+        );
+        return json({ ok: true, reset: rows.length, queued: await enqueue(ctx, "classify", null, new Date()) });
       }
       if (body.action === "retry") {
         // Make every waiting or failed job due immediately and give failed ones a fresh set of attempts.

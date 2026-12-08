@@ -19,7 +19,7 @@ export default [
     url: "https://www.prospectpark.org/wp-json/tribe/events/v1/events",
     extractor: "tribe-api",
     enabled: true,
-    default_categories: "community",
+    default_categories: "outdoors",
     // The API leaves venue empty; every event is in or at the edge of the park.
     default_location: { name: "Prospect Park", address: "Prospect Park, Brooklyn, NY 11215" },
     allowed_link_hosts: ["prospectpark.org"],

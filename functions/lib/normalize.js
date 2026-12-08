@@ -84,6 +84,16 @@ const RULES = [
   [/comedy|stand-?up|improv/i, "comedy"],
   [/lecture|talk|panel|reading|discussion/i, "learning/lecture"],
   [/repair|fix-?it|mend/i, "repair"],
+  // Slugs below come from lib/categories.js (synced on every tick).
+  [/holiday|christmas|hanukkah|menorah|santa|tree lighting|new year|kwanzaa/i, "holiday"],
+  [/greenmarket|farmers'? market|flea|makers mart|holiday market|night market|food fair/i, "food/markets"],
+  [/pop-?up|activation|store opening|grand opening/i, "shopping"],
+  [/screening|film|movie|cinema/i, "arts/film"],
+  [/exhibition|on view|gallery opening/i, "arts/exhibitions"],
+  [/\b(kids?|children|family|toddler|teen)\b/i, "family"],
+  [/\b(tour|walk|birding|nature walk)\b/i, "learning/tour"],
+  [/tennis|skating|yoga|running|\brun\b|fitness|bike ride|sports/i, "outdoors/sports"],
+  [/volunteer|clean-?up|corps/i, "community/volunteer"],
 ];
 
 export function categoriesFor(text, defaults) {

@@ -1,4 +1,5 @@
 import { syncSources } from "./sync-sources.js";
+import { syncCategories } from "./categories.js";
 
 // DB-backed job queue. All timestamps are written from JS as ISO strings so text comparisons in SQL
 // (run_after <= $now) are reliable on CosmicDB; never rely on the now() default for queue columns.
@@ -40,6 +41,7 @@ export async function reap(ctx, now) {
 // Once a day per enabled source (and whenever events are waiting for classification).
 export async function dispatch(ctx, now) {
   let added = 0;
+  await syncCategories(ctx); // before sources: a source's default_categories may name a new slug
   await syncSources(ctx);
   const sources = await ctx.db.query(`SELECT id, extractor FROM nycev_sources WHERE enabled = true`, []);
   const cutoff = iso(now.getTime() - REDISPATCH_MS);
