@@ -1,7 +1,7 @@
 /* {
   "function-description": {
     "title": "Admin data (read-only)",
-    "description": "Sources with health, map coverage, recent jobs, tick log, counts, and events needing attention (pending or flagged external link). ?failed=1 lists every failed job and the queued backlog. Read-only.",
+    "description": "Sources with health, map coverage, recent jobs, tick log, counts, and events needing attention (pending or flagged external link). ?failed=1 lists every failed or running job and the queued backlog. Read-only.",
     "public": true,
     "exported": false
   }
@@ -16,12 +16,12 @@ export default route({
   async GET(request, ctx) {
     const q = (sql, p = []) => ctx.db.query(sql, p);
     try {
-      // ?failed=1: every failed job (the main view shows only the 25 newest jobs), plus the queue backlog by kind/source.
+      // ?failed=1: every failed or running job (the main view shows only the 25 newest jobs), plus the queue backlog by kind/source.
       if (new URL(request.url).searchParams.get("failed") === "1") {
         const [failed, backlog] = await Promise.all([
-          q(`SELECT j.id, j.kind, j.attempts, j.last_error, j.result, j.payload, j.created_at, j.claimed_at, j.finished_at, s.slug
+          q(`SELECT j.id, j.kind, j.status, j.attempts, j.last_error, j.result, j.payload, j.created_at, j.claimed_at, j.finished_at, s.slug
                FROM nycev_jobs j LEFT JOIN nycev_sources s ON s.id = j.source_id
-              WHERE j.status = 'failed' ORDER BY j.created_at DESC LIMIT 200`),
+              WHERE j.status IN ('failed','running') ORDER BY j.created_at DESC LIMIT 200`),
           q(`SELECT j.kind, s.slug, count(*) AS n, min(j.created_at) AS oldest
                FROM nycev_jobs j LEFT JOIN nycev_sources s ON s.id = j.source_id
               WHERE j.status = 'queued' GROUP BY j.kind, s.slug ORDER BY n DESC`),
