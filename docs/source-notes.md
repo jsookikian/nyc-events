@@ -118,3 +118,45 @@ Ground truth (/programs):
 - Range events (NYC for Free, Pioneer Works exhibitions, TAC multi-week courses) depend on how the extractor/validator treats start/end ranges.
 - No prices on most listing pages; events will show "Price not listed".
 - The worktree was cut from the scaffold commit and lacked `functions/lib/*`; `sources-v1` was branched from `main` (e467869) instead.
+
+# Sources v2 research (2026-12-08)
+
+Probed 49 candidate pages (libraries, parks, museums, gardens, music/comedy venues, bookstores, markets, listing sites)
+with the project UA, ~1 s apart: robots.txt for `*`, AI-crawler groups named in robots.txt, schema.org events in
+JSON-LD on the listing page, The Events Calendar REST API (`/wp-json/tribe/events/v1/events`), Squarespace
+`?format=json`, RSS/iCal links, and whether the page text carries event dates and times. Nothing enabled yet.
+
+## Findings
+
+- **JSON-LD on listing pages is rare.** 1 of 49 (Prospect Park Alliance). Most sites put it on event detail pages only.
+- **~12 sites block plain HTTP clients** (403/429 or a bot challenge): Brooklyn Museum, The Met, MoMA, Hudson River
+  Park, Joe's Pub, Brooklyn Bowl, The Bell House, Caveat, Books Are Magic, McNally Jackson, Greenlight, Brooklyn Flea,
+  Brooklyn Public Library. NYC Parks (nycgovparks.org/events) returned 403 too.
+- **Client-rendered (no text without JS):** NYPL, Bowery Presents, 92NY, Union Pool, Baby's All Right, Madison Square
+  Park, Brokelyn (its `?ical=1` export is empty).
+- **robots.txt names AI crawlers** (like NYC for Free, Q44): Bryant Park, Union Square, New Museum, Union Pool, Baby's
+  All Right, Brooklyn Flea, Gothamist, Joe's Pub, Central Park Conservancy, BPL. Our UA is not named; `*` is allowed.
+- **Events RSS feeds are post feeds**: NYBG `/event/feed/` and Brooklyn Bridge Park `/events/feed/` carry publish
+  dates, not event dates. Not usable as-is.
+- Our JSON-LD extractor accepts only `@type: "Event"` exactly; `MusicEvent`/`ComedyEvent`/arrays are dropped. Worth
+  widening before adding any JSON-LD venue (no candidate here needed it).
+
+## Recommended
+
+| Source | How | Volume | Notes |
+|---|---|---|---|
+| **Prospect Park Alliance** | The Events Calendar REST API, `https://www.prospectpark.org/wp-json/tribe/events/v1/events?start_date=<today>&per_page=50`, paged (`next_rest_url`) | 511 upcoming (11 pages); ~2-5/day in December | No model calls. Start/end time, `cost` ("Free"), image, categories, tz. `venue` empty (all in Prospect Park, Brooklyn). robots.txt `Disallow:` (empty). Recurring items (Skate with Santa x8, greenmarkets) map to series. Needs a new `tribe-api` extractor. Listing page JSON-LD has only 12. |
+| Elsewhere | html-llm, `https://www.elsewhere.club/events` | ~36 dated shows (Dec) | "Tue, Dec 8 / artists / room / 7:00 PM / Buy Tickets"; clean. Venue 599 Johnson Ave, Brooklyn. |
+| Whitney | html-llm, `https://whitney.org/events` | ~19 | Full dates + times (tours, talks). Mostly paid admission. |
+| Bronx Museum | html-llm, `https://bronxmuseum.org/events/` | ~30 | Dates + times; Bronx coverage (currently ~0). |
+| Wave Hill | html-llm, `https://www.wavehill.org/calendar` | ~17 | Bronx; dates + times. |
+| Brooklyn Bridge Park | html-llm, `https://brooklynbridgepark.org/events/` | ~20 | Free nature/family programs; page also has a weather/tide widget with dates (noise). |
+| Museum of the City of NY | html-llm, `https://www.mcny.org/events` | ~8 | Small but clean. |
+
+Not recommended now: Brooklyn Botanic Garden (`/visit/calendar` is a day grid, events load per day), Central Park
+Conservancy and NYBG (no dates in page text), Bryant Park (shows today only), Secret NYC (editorial listicles),
+Comedy Cellar (no dates in text), Lincoln Center (calendar URL redirects home), BAM / Queens Museum / Public Records
+(URLs 404; find the current calendar URL first).
+
+The html-llm sources each add ~1-3 chunks a day to a queue that currently runs ~1 model call per 15-minute tick, so
+fix tick throughput before enabling several of them.
